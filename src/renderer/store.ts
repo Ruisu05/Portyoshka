@@ -72,7 +72,7 @@ interface AppState {
   installUpdate(): Promise<void>;
   install(portId: string): Promise<void>;
   cancelInstall(portId: string): Promise<void>;
-  attachRom(portId: string): Promise<boolean>;
+  attachRom(portId: string, filePath?: string): Promise<boolean>;
   launch(portId: string): Promise<void>;
   stopLaunch(portId: string): Promise<void>;
   openRomPrompt(portId: string, autoLaunch: boolean): void;
@@ -297,8 +297,8 @@ export const useStore = create<AppState>()((set, get) => ({
     await api.cancelInstall(portId);
   },
 
-  async attachRom(portId) {
-    const result = await api.pickRom(portId);
+  async attachRom(portId, filePath) {
+    const result = filePath ? await api.importRom(portId, filePath) : await api.pickRom(portId);
     if (result.ok) {
       set({ romPrompt: null });
       await get().refresh();

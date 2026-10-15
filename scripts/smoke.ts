@@ -12,7 +12,7 @@ import { hashFile } from '../src/main/services/hashes';
 import { LaunchManager } from '../src/main/services/launcher';
 import { getPort } from '../src/main/registry';
 import { AppError } from '../src/main/services/errors';
-import type { InstallProgress, LibraryEntry, MainEvent } from '../src/shared/types';
+import type { InstallProgress, LibraryEntry, MainEvent, Platform } from '../src/shared/types';
 
 let passed = 0;
 let failed = 0;
@@ -37,6 +37,9 @@ async function expectAppError(name: string, code: string, fn: () => Promise<unkn
 }
 
 async function main() {
+  const platform: Platform =
+    process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+  const isWindows = platform === 'windows';
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'portyoshka-smoke-'));
   const dataDir = path.join(base, 'data');
   const installRoot = path.join(base, 'install');
@@ -59,7 +62,7 @@ async function main() {
   };
 
   const installDeps = {
-    platform: 'linux' as const,
+    platform,
     paths,
     db,
     getRootInstallDir: () => settings.getRootInstallDir(),
@@ -73,7 +76,19 @@ async function main() {
   fs.mkdirSync(evilDir, { recursive: true });
   const evilZip = path.join(base, 'evil.zip');
   const { execFileSync } = await import('node:child_process');
-  execFileSync('python3', [
+  // Windows often has python3 as a broken Store alias and python as the real one.
+  const python = ['python3', 'python'].find((cmd) => {
+    try {
+      execFileSync(cmd, ['--version'], { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!python) {
+    throw new Error('The zip-slip fixture needs python3 (or python) on PATH');
+  }
+  execFileSync(python, [
     '-c',
     `
 import zipfile, sys
@@ -92,8 +107,10 @@ z.close()
     const installed = await installPort(installDeps, 'shipwright');
     check('DB row recorded', db.ports.getInstalled('shipwright')?.version === installed.version);
     check('executable exists', fs.existsSync(installed.executablePath), installed.executablePath);
-    const mode = fs.statSync(installed.executablePath).mode & 0o111;
-    check('executable bit set', mode !== 0);
+    if (!isWindows) {
+      const mode = fs.statSync(installed.executablePath).mode & 0o111;
+      check('executable bit set', mode !== 0);
+    }
     check('install under root dir', installed.installPath.startsWith(installRoot));
 
     console.log('3. preserveOnUpdate');
@@ -211,7 +228,9 @@ z.close()
       const installed = await installPort(installDeps, portId);
       check(`${portId}: DB row recorded`, db.ports.getInstalled(portId)?.version === installed.version);
       check(`${portId}: executable exists`, fs.existsSync(installed.executablePath), installed.executablePath);
-      check(`${portId}: executable bit set`, (fs.statSync(installed.executablePath).mode & 0o111) !== 0);
+      if (!isWindows) {
+        check(`${portId}: executable bit set`, (fs.statSync(installed.executablePath).mode & 0o111) !== 0);
+      }
       const port = getPort(portId);
       if (port) {
         uninstallPort(
@@ -233,11 +252,16 @@ z.close()
 
   console.log('7. 2ship2harkinian registry');
   const twoShip = getPort('2ship2harkinian');
-  check('2ship configured with linux support', Boolean(twoShip?.assetPattern.linux && twoShip?.executable.linux));
+  check(
+    `2ship configured with ${platform} support`,
+    Boolean(twoShip?.assetPattern[platform] && twoShip?.executable[platform]),
+  );
 
   console.log('8. launcher process lifecycle');
   const shipwrightCfg = getPort('shipwright');
-  if (shipwrightCfg) {
+  if (isWindows) {
+    console.log('   skipped on Windows (the fixture is a POSIX shell script)');
+  } else if (shipwrightCfg) {
     const fakeDir = path.join(base, 'fake-port');
     fs.mkdirSync(fakeDir, { recursive: true });
     const fakeExe = path.join(fakeDir, 'fake.sh');
@@ -251,7 +275,7 @@ z.close()
 
     const events: MainEvent[] = [];
     const launchManager = new LaunchManager({
-      platform: 'linux',
+      platform,
       paths,
       db,
       emit: (event) => events.push(event),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.8
+- Added PaperBoat (HarbourMasters' Paper Mario port)
+- Drag a ROM file straight onto a port's card or list row to attach it
+- List view now offers the same actions as grid view: output, mods, ROM choice and the per-port menu
+
 ## 1.3.7
 - Redesigned the UI: graphite surfaces, M PLUS 1 typography, a single top bar and cover art as the centre of every library card
 - Added cover art for the 19 ports that were missing icons, so every port shows its game

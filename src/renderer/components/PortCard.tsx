@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { DragEvent as ReactDragEvent, ReactNode } from 'react';
 import type { LibraryEntry } from '../../shared/types';
+import { api } from '../api';
 import { useStore } from '../store';
 import { iconUrl } from '../icons';
 
@@ -188,47 +189,41 @@ export function ProgressBlock({ entry }: { entry: LibraryEntry }) {
   );
 }
 
-function RowIconActions({ entry }: { entry: LibraryEntry }) {
-  const showFolder = useStore((s) => s.showFolder);
-  const openRepo = useStore((s) => s.openRepo);
-  const addToSteam = useStore((s) => s.addToSteam);
-  const openUninstallPrompt = useStore((s) => s.openUninstallPrompt);
+function useRomDrop(entry: LibraryEntry) {
+  const attachRom = useStore((s) => s.attachRom);
+  const [over, setOver] = useState(false);
+  const canDrop = entry.port.rom.required && !entry.running;
 
-  const repoButton = (
-    <button className="icon-btn icon-btn-sm" title="GitHub repository" onClick={() => void openRepo(entry.port.id)}>
-      <GitHubIcon />
-    </button>
-  );
+  const onDragOver = (e: ReactDragEvent<HTMLElement>) => {
+    if (!canDrop || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
 
-  if (!entry.installed) return repoButton;
+  const onDragEnter = (e: ReactDragEvent<HTMLElement>) => {
+    if (!canDrop || !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    setOver(true);
+  };
 
-  return (
-    <>
-      {repoButton}
-      <button className="icon-btn icon-btn-sm" title="Open game directory" onClick={() => void showFolder(entry.port.id)}>
-        <FolderIcon />
-      </button>
-      <button
-        className="icon-btn icon-btn-sm"
-        title={entry.inSteam ? 'Remove from Steam' : 'Add Steam shortcut'}
-        onClick={() => void addToSteam(entry.port.id)}
-      >
-        <SteamIcon remove={entry.inSteam} />
-      </button>
-      {!entry.running && (
-        <button
-          className="icon-btn icon-btn-sm is-danger"
-          title="Uninstall"
-          onClick={() => openUninstallPrompt(entry.port.id)}
-        >
-          <TrashIcon />
-        </button>
-      )}
-    </>
-  );
+  const onDragLeave = (e: ReactDragEvent<HTMLElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+  };
+
+  const onDrop = (e: ReactDragEvent<HTMLElement>) => {
+    if (!canDrop) return;
+    e.preventDefault();
+    setOver(false);
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    const filePath = api.getPathForFile(file);
+    if (filePath) void attachRom(entry.port.id, filePath);
+  };
+
+  return { over, dropProps: { onDragOver, onDragEnter, onDragLeave, onDrop } };
 }
 
-function PortArt({ entry, small }: { entry: LibraryEntry; small?: boolean }) {
+function PortArt({ entry, small, overlay }: { entry: LibraryEntry; small?: boolean; overlay?: boolean }) {
   const icon = iconUrl(entry.port.icon);
   if (small) {
     return (
@@ -240,11 +235,12 @@ function PortArt({ entry, small }: { entry: LibraryEntry; small?: boolean }) {
   return (
     <div className="plate-art">
       {icon ? <img className="plate-img" src={icon} alt="" /> : <span className="plate-initials">{initials(entry.port.displayName)}</span>}
+      {overlay && <div className="drop-hint">Drop to attach ROM</div>}
     </div>
   );
 }
 
-function CardMenu({ entry }: { entry: LibraryEntry }) {
+function CardMenu({ entry, placement = 'above' }: { entry: LibraryEntry; placement?: 'above' | 'below' }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const showFolder = useStore((s) => s.showFolder);
@@ -299,7 +295,7 @@ function CardMenu({ entry }: { entry: LibraryEntry }) {
         <DotsIcon />
       </button>
       {open && (
-        <div className="menu-pop" role="menu">
+        <div className={`menu-pop ${placement === 'below' ? 'is-below' : ''}`} role="menu">
           {installed &&
             !missing &&
             entry.port.rom.required &&
@@ -321,7 +317,15 @@ function CardMenu({ entry }: { entry: LibraryEntry }) {
   );
 }
 
-function CardTools({ entry, busy }: { entry: LibraryEntry; busy: boolean }) {
+function CardTools({
+  entry,
+  busy,
+  menuPlacement = 'above',
+}: {
+  entry: LibraryEntry;
+  busy: boolean;
+  menuPlacement?: 'above' | 'below';
+}) {
   const toggleLog = useStore((s) => s.toggleLog);
   const visibleLogs = useStore((s) => s.visibleLogs);
   const openMods = useStore((s) => s.openMods);
@@ -351,7 +355,7 @@ function CardTools({ entry, busy }: { entry: LibraryEntry; busy: boolean }) {
         </button>
       )}
       <span className="plate-tools-spacer" />
-      <CardMenu entry={entry} />
+      <CardMenu entry={entry} placement={menuPlacement} />
     </div>
   );
 }
@@ -359,11 +363,15 @@ function CardTools({ entry, busy }: { entry: LibraryEntry; busy: boolean }) {
 export function PortCard({ entry }: { entry: LibraryEntry }) {
   const primary = usePrimaryAction(entry);
   const { busy } = useInstallProgress(entry);
+  const { over, dropProps } = useRomDrop(entry);
   const state = entryState(entry);
 
   return (
-    <article className={`plate ${state.tone === 'run' ? 'is-running' : ''}`}>
-      <PortArt entry={entry} />
+    <article
+      className={`plate ${state.tone === 'run' ? 'is-running' : ''} ${over ? 'is-drop-over' : ''}`}
+      {...dropProps}
+    >
+      <PortArt entry={entry} overlay={over} />
       <div className="plate-body">
         <h3 className="plate-title" title={entry.port.displayName}>
           {entry.port.displayName}
@@ -392,9 +400,11 @@ export function PortCard({ entry }: { entry: LibraryEntry }) {
 
 export function PortRow({ entry }: { entry: LibraryEntry }) {
   const primary = usePrimaryAction(entry);
+  const { busy } = useInstallProgress(entry);
+  const { over, dropProps } = useRomDrop(entry);
 
   return (
-    <div className="row">
+    <div className={`row ${over ? 'is-drop-over' : ''}`} {...dropProps}>
       <PortArt entry={entry} small />
       <div className="row-main">
         <div className="row-title">{entry.port.displayName}</div>
@@ -411,9 +421,7 @@ export function PortRow({ entry }: { entry: LibraryEntry }) {
         <button className={`btn btn-sm btn-${primary.kind}`} onClick={primary.onClick}>
           {primary.label}
         </button>
-        <div className="row-tools">
-          <RowIconActions entry={entry} />
-        </div>
+        <CardTools entry={entry} busy={busy} menuPlacement="below" />
       </div>
     </div>
   );

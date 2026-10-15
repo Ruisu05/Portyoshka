@@ -235,6 +235,7 @@ export interface PortyoshkaApi {
   startInstall(portId: string): Promise<IpcResult<null>>;
   cancelInstall(portId: string): Promise<IpcResult<null>>;
   pickRom(portId: string): Promise<IpcResult<RomStatus>>;
+  importRom(portId: string, filePath: string): Promise<IpcResult<RomStatus>>;
   getRomStatus(portId: string): Promise<IpcResult<RomStatus>>;
   launch(portId: string): Promise<IpcResult<null>>;
   stopLaunch(portId: string): Promise<IpcResult<null>>;
@@ -258,4 +259,5 @@ export interface PortyoshkaApi {
   getWindowMaximized(): Promise<IpcResult<boolean>>;
   onWindowStateChange(cb: (maximized: boolean) => void): () => void;
   onEvent(cb: (event: MainEvent) => void): () => void;
+  getPathForFile(file: File): string;
 }

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   IpcResult,
   LibraryEntry,
@@ -22,6 +22,7 @@ const api: PortyoshkaApi = {
   startInstall: (portId) => invoke<null>('install:start', portId),
   cancelInstall: (portId) => invoke<null>('install:cancel', portId),
   pickRom: (portId) => invoke<RomStatus>('rom:pick', portId),
+  importRom: (portId, filePath) => invoke<RomStatus>('rom:import', portId, filePath),
   getRomStatus: (portId) => invoke<RomStatus>('rom:status', portId),
   launch: (portId) => invoke<null>('launch:start', portId),
   stopLaunch: (portId) => invoke<null>('launch:stop', portId),
@@ -57,6 +58,7 @@ const api: PortyoshkaApi = {
       ipcRenderer.removeListener('portyoshka:event', listener);
     };
   },
+  getPathForFile: (file) => webUtils.getPathForFile(file),
 };
 
 contextBridge.exposeInMainWorld('portyoshka', api);

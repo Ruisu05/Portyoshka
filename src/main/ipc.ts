@@ -230,6 +230,19 @@ export function registerIpc(deps: IpcDeps): void {
     }
   });
 
+  ipcMain.handle('rom:import', async (_event, portId: string, filePath: string): Promise<IpcResult<RomStatus>> => {
+    try {
+      const port = getEntryPort(portId);
+      if (!port) {
+        return fail(new AppError('UNKNOWN', `Unknown port: ${portId}`));
+      }
+      const status = await importRomForPort({ paths: deps.paths, db: deps.db }, port, filePath);
+      return ok(status);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   ipcMain.handle('rom:status', async (_event, portId: string): Promise<IpcResult<RomStatus>> => {
     try {
       const entry = buildLibrary(libraryDeps()).find((e) => e.port.id === portId);

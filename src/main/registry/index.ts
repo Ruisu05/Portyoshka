@@ -5,6 +5,7 @@ import { starship } from './ports/starship';
 import { ghostship } from './ports/ghostship';
 import { spaghettiKart } from './ports/spaghettiKart';
 import { lighthouse } from './ports/lighthouse';
+import { paperboat } from './ports/paperboat';
 import { dusklight } from './ports/dusklight';
 import { gen1recomp } from './ports/gen1recomp';
 import { banjoRecomp } from './ports/banjorecomp';
@@ -34,6 +35,7 @@ export const REGISTRY_PORTS: PortConfig[] = [
   ghostship,
   spaghettiKart,
   lighthouse,
+  paperboat,
   dusklight,
   gen1recomp,
   banjoRecomp,

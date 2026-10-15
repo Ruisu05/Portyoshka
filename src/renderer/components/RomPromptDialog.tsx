@@ -51,6 +51,7 @@ export function RomPromptDialog() {
           </div>
         )}
         <div className="modal-text">Accepted extensions: {port.rom.acceptedExtensions.join(', ')}</div>
+        <div className="modal-text">You can also drag a ROM file onto the port&apos;s card in the library.</div>
         <div className="modal-actions">
           <button className="btn btn-quiet" disabled={working} onClick={closeRomPrompt}>
             Cancel

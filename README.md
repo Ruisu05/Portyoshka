@@ -13,7 +13,7 @@ Built with Electron, React, TypeScript, and Zustand.
 ## Features
 
 - **One-click install** — picks the right release asset for your OS and platform, downloads it, verifies it, and extracts it; multiple installs queue up one at a time
-- **ROM handling** — guides you through providing a legally obtained ROM for each game and validates its hash where the port publishes one
+- **ROM handling** — drag a ROM onto a port's card or pick it in the dialog; Portyoshka validates the hash where the port publishes one
 - **Updates** — checks the port's GitHub or GitLab releases and updates in place, preserving your saves and extracted game data
 - **Self-updater** — Portyoshka checks its own GitHub releases on launch (and via the "Check for updates" button) and can update itself: AppImage downloads and replaces itself, Windows launches the new installer
 - **Playtime tracking** — records play time per port and shows when you last played
@@ -33,6 +33,7 @@ Built with Electron, React, TypeScript, and Zustand.
 | [Starship](https://github.com/HarbourMasters/Starship) | Star Fox 64 | US 1.0 / 1.1 SF64 ROM |
 | [Spaghetti Kart](https://github.com/HarbourMasters/SpaghettiKart) | Mario Kart 64 | US MK64 ROM |
 | [Lighthouse](https://github.com/HarbourMasters/Lighthouse) | Banjo-Kazooie | US 1.0 / 1.1, JP, or PAL B-K ROM |
+| [PaperBoat](https://github.com/HarbourMasters/PaperBoat) | Paper Mario | US Paper Mario ROM (SHA-1 verified) |
 | [Dusklight](https://github.com/TwilitRealm/dusklight) | The Legend of Zelda: Twilight Princess | GameCube ISO (accepted by extension, not hash-verified) |
 | [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) | Pokémon Red, Blue & Yellow | None — the game imports your US Red/Blue/Yellow (or Gold/Silver/Crystal) ROM itself through its own launcher |
 | [Banjo: Recompiled](https://github.com/BanjoRecomp/BanjoRecomp) | Banjo-Kazooie | None — the game asks for the US 1.0 ROM in its own menu |
@@ -89,7 +90,7 @@ npm run smoke      # end-to-end smoke suite (downloads real releases — see bel
 Notes:
 
 - `npm run smoke` hits the real GitHub API and downloads actual releases, so it can fail from GitHub's 60 req/hr unauthenticated rate limit. That's a flake, not a bug — you can raise the limit by adding a GitHub token in Settings.
-- Requires Node >= 22.5 with `node:sqlite` support (23.4+ recommended) and `python3` on PATH.
+- Requires Node >= 22.5 with `node:sqlite` support (23.4+ recommended) and `python3` (or `python`) on PATH.
 
 ## Architecture
 

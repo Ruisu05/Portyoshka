@@ -128,6 +128,17 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [view, setView]);
 
+  useEffect(() => {
+    // Keep stray file drops from navigating the window away from the app.
+    const prevent = (e: DragEvent) => e.preventDefault();
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+    };
+  }, []);
+
   const updatableCount =
     updateInfo.filter((u) => u.hasUpdate).length + (selfUpdate?.hasUpdate ? 1 : 0);
   const activeDownloads = Object.keys(busyInstalls).length;
