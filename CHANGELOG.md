@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: background helper processes no longer flash a console window. The Steam registry lookup (run every library refresh, including the periodic refresh while a port is running) and the `tasklist`/`taskkill` helpers now start with `CREATE_NO_WINDOW`
+
 ## 1.5.1
 
 - Windows installer: clean up leftovers from the 1.3.8 Electron/Squirrel install (stale `Update.exe`, `app-*`, `packages` and `.dead` files plus the old uninstall entry) before copying the Tauri files, so upgrading no longer mixes Squirrel debris into the per-user install folder

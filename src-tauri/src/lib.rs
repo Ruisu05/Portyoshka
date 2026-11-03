@@ -4,6 +4,7 @@ pub mod error;
 pub mod install_queue;
 pub mod models;
 pub mod paths;
+pub mod process;
 pub mod registry;
 pub mod services;
 pub mod state;

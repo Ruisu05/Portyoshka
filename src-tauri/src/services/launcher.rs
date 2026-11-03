@@ -775,8 +775,9 @@ fn parse_stat_ppid(stat: &str) -> Option<u32> {
 #[cfg(windows)]
 fn kill_process_tree(pid: u32) {
     // `/T` walks the descendant tree, `/F` force-terminates. Fire and forget so
-    // the IPC command never blocks on it.
-    let _ = std::process::Command::new("taskkill")
+    // the IPC command never blocks on it. `hidden_command` keeps the console
+    // window that taskkill would otherwise briefly open from flashing.
+    let _ = crate::process::hidden_command("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -9,11 +9,11 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::Platform;
+use crate::process::hidden_command;
 use crate::services::binvdf::{self, Value};
 
 const STEAM_RUNNING_MESSAGE: &str =
@@ -72,7 +72,7 @@ pub fn steam_shortcut_app_id(exe: &str, app_name: &str) -> u32 {
 
 /// `HKCU\Software\Valve\Steam\SteamPath` via `reg query`, best effort.
 fn windows_steam_path() -> Option<PathBuf> {
-    let output = Command::new("reg")
+    let output = hidden_command("reg")
         .args(["query", "HKCU\\Software\\Valve\\Steam", "/v", "SteamPath"])
         .output()
         .ok()?;
@@ -158,7 +158,7 @@ fn pick_account_dir(userdata_dir: &Path) -> AppResult<PathBuf> {
 /// Best-effort detection of a running Steam client.
 fn is_steam_running(platform: Platform) -> bool {
     match platform {
-        Platform::Windows => match Command::new("tasklist").output() {
+        Platform::Windows => match hidden_command("tasklist").output() {
             Ok(output) => String::from_utf8_lossy(&output.stdout)
                 .to_ascii_lowercase()
                 .contains("steam.exe"),
