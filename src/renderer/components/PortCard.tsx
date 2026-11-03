@@ -189,10 +189,44 @@ export function ProgressBlock({ entry }: { entry: LibraryEntry }) {
   );
 }
 
+interface NativeDropDetail {
+  portId?: string;
+  paths?: string[];
+}
+
 function useRomDrop(entry: LibraryEntry) {
   const attachRom = useStore((s) => s.attachRom);
   const [over, setOver] = useState(false);
   const canDrop = entry.port.rom.required && !entry.running;
+  const portId = entry.port.id;
+
+  // Tauri has no HTML5 file drops (see portyoshka.ts): the bridge re-broadcasts
+  // the native drag-drop as window events, matched here by port id.
+  useEffect(() => {
+    if (!canDrop) return;
+    const onNativeDragOver = (event: Event) => {
+      const detail = (event as CustomEvent<NativeDropDetail>).detail;
+      // Every card receives the broadcast: hover only while this port is the
+      // element under the pointer (also clears a stale hover when it moves on).
+      setOver(detail?.portId === portId);
+    };
+    const onNativeDragLeave = () => setOver(false);
+    const onNativeRomDrop = (event: Event) => {
+      const detail = (event as CustomEvent<NativeDropDetail>).detail;
+      setOver(false);
+      if (detail?.portId !== portId) return;
+      const filePath = detail.paths?.[0];
+      if (filePath) void attachRom(portId, filePath);
+    };
+    window.addEventListener('portyoshka:drag-over', onNativeDragOver);
+    window.addEventListener('portyoshka:drag-leave', onNativeDragLeave);
+    window.addEventListener('portyoshka:rom-drop', onNativeRomDrop);
+    return () => {
+      window.removeEventListener('portyoshka:drag-over', onNativeDragOver);
+      window.removeEventListener('portyoshka:drag-leave', onNativeDragLeave);
+      window.removeEventListener('portyoshka:rom-drop', onNativeRomDrop);
+    };
+  }, [canDrop, portId, attachRom]);
 
   const onDragOver = (e: ReactDragEvent<HTMLElement>) => {
     if (!canDrop || !e.dataTransfer.types.includes('Files')) return;
@@ -369,6 +403,7 @@ export function PortCard({ entry }: { entry: LibraryEntry }) {
   return (
     <article
       className={`plate ${state.tone === 'run' ? 'is-running' : ''} ${over ? 'is-drop-over' : ''}`}
+      data-port-id={entry.port.id}
       {...dropProps}
     >
       <PortArt entry={entry} overlay={over} />
@@ -404,7 +439,7 @@ export function PortRow({ entry }: { entry: LibraryEntry }) {
   const { over, dropProps } = useRomDrop(entry);
 
   return (
-    <div className={`row ${over ? 'is-drop-over' : ''}`} {...dropProps}>
+    <div className={`row ${over ? 'is-drop-over' : ''}`} data-port-id={entry.port.id} {...dropProps}>
       <PortArt entry={entry} small />
       <div className="row-main">
         <div className="row-title">{entry.port.displayName}</div>

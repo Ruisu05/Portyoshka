@@ -1,0 +1,17 @@
+pub mod binvdf;
+pub mod dialogs;
+pub mod downloader;
+pub mod extractor;
+pub mod hashes;
+pub mod http;
+pub mod installer;
+pub mod launcher;
+pub mod library;
+pub mod mods;
+pub mod rom_library;
+pub mod self_update;
+pub mod settings;
+pub mod steam;
+pub mod uninstall;
+pub mod updater;
+pub mod user_files;

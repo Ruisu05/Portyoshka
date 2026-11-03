@@ -15,13 +15,13 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux
-            make-path: |
-              out/make/deb/x64/*.deb
-              out/make/rpm/x64/*.rpm
-              out/make/AppImage/x64/*.AppImage
+            bundles: |
+              src-tauri/target/release/bundle/deb/*.deb
+              src-tauri/target/release/bundle/rpm/*.rpm
+              src-tauri/target/release/bundle/appimage/*.AppImage
           - os: windows-latest
             name: windows
-            make-path: out/make/squirrel.windows/x64/Portyoshka-*-Setup.exe
+            bundles: src-tauri/target/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,13 +29,34 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Tauri system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - name: Set version from tag
         shell: bash
-        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          node - "$VERSION" <<'NODE'
+          const fs = require('fs');
+          const version = process.argv[2];
+          for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
+            const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+            json.version = version;
+            fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+          }
+          const cargo = 'src-tauri/Cargo.toml';
+          fs.writeFileSync(
+            cargo,
+            fs.readFileSync(cargo, 'utf8').replace(/^version = "[^"]+"/m, `version = "${version}"`),
+          );
+          NODE
       - run: npm ci
-      - name: Install packaging tools (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm squashfs-tools
       - name: Prepare Windows signing certificate
         if: runner.os == 'Windows' && env.WINDOWS_CERT_PFX != ''
         shell: bash
@@ -48,22 +69,36 @@ jobs:
             echo "WINDOWS_CERT_FILE=$RUNNER_TEMP/windows-cert.pfx"
             echo "WINDOWS_CERT_PASSWORD=$WINDOWS_CERT_PASSWORD"
           } >> "$GITHUB_ENV"
-      - run: npm run make
+      - run: npm run build
+      - name: Sign Windows binaries
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_FILE != ''
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $files = @(
+            "src-tauri/target/release/portyoshka.exe",
+            (Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe").FullName
+          )
+          foreach ($file in $files) {
+            & $signtool sign /f "$env:WINDOWS_CERT_FILE" /p "$env:WINDOWS_CERT_PASSWORD" `
+              /tr http://timestamp.digicert.com /td sha256 /fd sha256 $file
+          }
       - name: Rename artifacts
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ "${{ matrix.name }}" = "linux" ]; then
-            mv out/make/deb/x64/*.deb "out/make/deb/x64/Portyoshka-${VERSION}-Linux.deb"
-            mv out/make/rpm/x64/*.rpm "out/make/rpm/x64/Portyoshka-${VERSION}-Linux.rpm"
-            mv out/make/AppImage/x64/*.AppImage "out/make/AppImage/x64/Portyoshka-${VERSION}-Linux.AppImage"
+            mv src-tauri/target/release/bundle/deb/*.deb "src-tauri/target/release/bundle/deb/Portyoshka-${VERSION}-Linux.deb"
+            mv src-tauri/target/release/bundle/rpm/*.rpm "src-tauri/target/release/bundle/rpm/Portyoshka-${VERSION}-Linux.rpm"
+            mv src-tauri/target/release/bundle/appimage/*.AppImage "src-tauri/target/release/bundle/appimage/Portyoshka-${VERSION}-Linux.AppImage"
           else
-            mv out/make/squirrel.windows/x64/*Setup*.exe "out/make/squirrel.windows/x64/Portyoshka-${VERSION}-Windows-Setup.exe"
+            mv src-tauri/target/release/bundle/nsis/*-setup.exe "src-tauri/target/release/bundle/nsis/Portyoshka-${VERSION}-Windows-Setup.exe"
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ matrix.name }}
-          path: ${{ matrix.make-path }}
+          path: ${{ matrix.bundles }}
           if-no-files-found: error
 
   release:

@@ -2,7 +2,7 @@
 
 A desktop launcher for fan-made native PC ports of classic console games. Install, update, and launch ports straight from their official GitHub or GitLab releases — no manual downloading, unzipping, or fiddling with AppImages.
 
-Built with Electron, React, TypeScript, and Zustand.
+Built with **Rust** (Tauri 2 shell and backend), React, TypeScript, and Zustand.
 
 ## Screenshots
 
@@ -61,7 +61,9 @@ Ports are listed on the platform where they publish builds — e.g. some ports h
 ## Requirements
 
 - **A legitimate ROM dump** of each game you want to play, from your own cartridge/disc. Portyoshka never downloads or hosts game ROMs.
-- Windows: nothing extra. Linux: if your distro lacks FUSE, AppImages still run (Portyoshka auto-extracts them). Ubuntu users on some ports may need `zenity`/`kdialog` for in-game ROM pickers.
+- **Windows:** the WebView2 runtime (preinstalled on Windows 10/11) — no extra downloads.
+- **Linux:** WebKitGTK 4.1 (`libwebkit2gtk-4.1`), which most current distros already ship. If your distro lacks FUSE, AppImages still run (Portyoshka auto-extracts them). Ubuntu users on some ports may need `zenity`/`kdialog` for in-game ROM pickers.
+- **macOS:** the Tauri build is not shipped yet; build it locally (see below).
 - 4+ GB free disk per port — the ports and their extracted assets are large.
 
 ## Windows Smart App Control
@@ -73,7 +75,7 @@ Releases are signed automatically when the repo has these secrets:
 - `WINDOWS_CERT_PFX` — your code signing certificate (`.pfx`) encoded as base64
 - `WINDOWS_CERT_PASSWORD` — the certificate password
 
-The release workflow decodes the certificate and signs both the app and the installer. To sign locally instead, set `WINDOWS_CERT_FILE` (path to the `.pfx`) and `WINDOWS_CERT_PASSWORD` before `npm run make`. An EV (Extended Validation) certificate gets instant reputation; a standard one builds it over time.
+The release workflow decodes the certificate and signs the app executable and the NSIS installer. An EV (Extended Validation) certificate gets instant reputation; a standard one builds it over time.
 
 For end users stuck on an unsigned dev build: right-click the downloaded file → Properties → check **Unblock**, or run it via Windows Security → App & browser control → Smart App Control settings (turning Smart App Control off is permanent on that device).
 
@@ -81,24 +83,35 @@ For end users stuck on an unsigned dev build: right-click the downloaded file �
 
 ```sh
 npm install
-npm start          # dev run (main + preload + renderer)
-npm run lint       # eslint
+npm run dev        # tauri dev: Vite renderer + Rust backend
+npm run build      # tauri build: release app + installers for the current OS
+npm run make       # alias for tauri build
 npm run typecheck  # tsc --noEmit
-npm run smoke      # end-to-end smoke suite (downloads real releases — see below)
+npm run lint       # eslint
+npm run fmt        # cargo fmt --manifest-path src-tauri/Cargo.toml
+cargo check        # from src-tauri/
+cargo test         # from src-tauri/
 ```
 
 Notes:
 
-- `npm run smoke` hits the real GitHub API and downloads actual releases, so it can fail from GitHub's 60 req/hr unauthenticated rate limit. That's a flake, not a bug — you can raise the limit by adding a GitHub token in Settings.
-- Requires Node >= 22.5 with `node:sqlite` support (23.4+ recommended) and `python3` (or `python`) on PATH.
+- Requires the **Rust toolchain** (stable; MSVC build tools on Windows).
+- Linux needs the Tauri system packages to build: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`, plus `rpm` and `squashfs-tools` if you build the RPM/AppImage bundles.
+- The renderer can't run in a plain browser (it needs the Rust backend); use `npm run dev`.
+- `npm run smoke` is gone. The Rust port relies on `cargo test` (unit tests for registry, installer helpers, extractor, hashes, mods, VDF, updater). A live end-to-end download check is still a manual pre-tag step: install one small port from the running app.
+- The SQLite database and the user-data directory (`%APPDATA%/Portyoshka`, `~/.config/Portyoshka`, `~/Library/Application Support/Portyoshka`) are identical to the Electron build, so an existing library is picked up.
 
 ## Architecture
 
 The short version:
 
-- IPC contract: `PortyoshkaApi` + `MainEvent` in `src/shared/types.ts` → handlers in `src/main/ipc.ts` → preload bridge in `src/preload.ts` → consumed via `window.portyoshka`.
-- Database: `node:sqlite` (WAL, foreign keys on), migrations are an append-only array.
-- Ports: `src/main/registry/ports/`, each a `PortConfig` pointing at a GitHub or GitLab repo, its release asset glob, executable name, ROM spec, and `preserveOnUpdate` globs.
+- **Shell:** Tauri 2 (`src-tauri/`). Entry points: `src-tauri/src/main.rs` → `src-tauri/src/lib.rs` (plugins, managed `AppState`, IPC handler registration).
+- **Contract:** `src/shared/types.ts` defines the `PortyoshkaApi` payload shapes and the `MainEvent` union. Rust mirrors them in `src-tauri/src/models.rs` (serde, camelCase).
+- **Bridge:** `src/renderer/portyoshka.ts` builds the same `window.portyoshka` object the Electron preload used, on top of Tauri `invoke`/`listen`, and folds errors back into the `{ ok, data } | { ok: false, error }` shape the renderer expects. Commands live in `src-tauri/src/commands/`.
+- **Services:** `src-tauri/src/services/` — `http` (GitHub/GitLab releases), `downloader`, `extractor`, `installer`, `launcher`, `mods`, `steam`, `self_update`, `updater`, `rom_library`, `settings`, `library`, `uninstall`.
+- **Database:** SQLite via `rusqlite` (bundled), WAL + foreign keys, same append-only migration list as the Electron build (`src-tauri/src/db.rs`).
+- **Ports:** `src-tauri/src/registry.rs`, one `PortConfig` per supported port pointing at a GitHub or GitLab repo, its release asset glob, executable name, ROM spec, and `preserveOnUpdate` globs.
+- **Frontend:** React 18 + Zustand in `src/renderer/`, styled by the single `src/renderer/index.css` (CSS custom-property tokens, vendored M PLUS 1 fonts).
 
 ## Making a release
 
@@ -106,7 +119,7 @@ Releases are built and published automatically by GitHub Actions when you push a
 
 ### 1. Bump the version
 
-Edit `version` in `package.json` and add a `## <version>` section to `CHANGELOG.md` (its bullets become the release notes), then commit and tag. (CI overrides the version from the tag at build time, so artifacts always match the release number — but bump it anyway so local builds are correct too.)
+Edit `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, add a `## <version>` section to `CHANGELOG.md` (its bullets become the release notes), then commit and tag. (CI overrides the version from the tag at build time, so artifacts always match the release number — but bump it anyway so local builds are correct too.)
 
 ```sh
 git tag v1.2.0
@@ -118,23 +131,23 @@ Pushing a `v*` tag triggers the GitHub Actions workflow, which builds all artifa
 
 | Platform | File | What it is |
 | --- | --- | --- |
-| Windows | `Portyoshka-1.2.0-Windows-Setup.exe` | Squirrel installer |
+| Windows | `Portyoshka-1.2.0-Windows-Setup.exe` | NSIS installer |
 | Linux | `Portyoshka-1.2.0-Linux.AppImage` | Portable, run on any distro (needs FUSE; Portyoshka auto-extracts the AppImages it launches) |
 | Linux | `Portyoshka-1.2.0-Linux.deb` | Debian/Ubuntu package |
 | Linux | `Portyoshka-1.2.0-Linux.rpm` | Fedora/RHEL package |
 
-macOS builds are not automated yet — run `npm run make` on a Mac (the ZIP maker targets darwin).
+macOS builds are not automated yet — run `npm run build` on a Mac.
 
 ### 2. Building locally
 
-Each platform's installer must be built **on that platform** (Squirrel needs Windows, `.deb`/`.rpm`/AppImage need Linux):
+Each platform's installer must be built **on that platform**:
 
 ```sh
 npm install
-npm run make
+npm run build
 ```
 
-Artifacts land in `out/make/`. Building the AppImage locally needs `mksquashfs` on PATH (`squashfs-tools` package: `sudo pacman -S squashfs-tools` on Arch/CachyOS, `sudo apt install squashfs-tools` on Debian/Ubuntu).
+Artifacts land in `src-tauri/target/release/bundle/` (`nsis/`, `deb/`, `rpm/`, `appimage/`, `dmg/`). Building the AppImage locally needs `mksquashfs` on `PATH` (`squashfs-tools` package: `sudo pacman -S squashfs-tools` on Arch/CachyOS, `sudo apt install squashfs-tools` on Debian/Ubuntu).
 
 ### 3. Create the GitHub Release (manual fallback)
 
@@ -142,14 +155,15 @@ The workflow publishes releases automatically. If you do it by hand instead:
 
 1. Push the tag, then go to **Releases → Draft a new release** (or use `gh release create`).
 2. Choose the tag, title it `v1.2.0`.
-3. Attach every artifact from `out/make/`.
+3. Attach every artifact from `src-tauri/target/release/bundle/` (renamed as in the table above).
 4. Publish. Users install the right artifact for their OS.
 
 ### Known caveats
 
-- **Unsigned binaries**: without code signing, Windows shows a SmartScreen "unknown publisher" warning and macOS shows a "damaged/unverified" warning (users right-click → Open). Electron Forge also warns about the missing `authors` field. This is expected for a hobby project; signing certificates can be added later.
-- **Electron binary bloat**: the download of `electron` in CI is large (~100 MB per platform) — builds take a few minutes.
-- **Test before tagging**: run `npm run lint`, `npm run typecheck`, and `npm run smoke` on the same machine before cutting the tag.
+- **Unsigned binaries**: without code signing, Windows shows a SmartScreen "unknown publisher" warning and macOS shows a "damaged/unverified" warning (users right-click → Open). This is expected for a hobby project; signing certificates can be added later.
+- **Migrating from the Electron build**: uninstall the old Electron app first, then install the Tauri build. Your library database and ROM cache in the user-data directory are reused, so installed ports keep working.
+- **Linux WebKitGTK**: Tauri uses the system webview instead of bundling Chromium, which keeps the binary small (~10 MB vs ~100 MB) but requires `libwebkit2gtk-4.1` at runtime.
+- **Test before tagging**: run `cargo fmt --check`, `cargo clippy`, `cargo test`, `npm run typecheck` and `npm run build:web` on the same machine before cutting the tag.
 
 ## Legal
 

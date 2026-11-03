@@ -94,5 +94,10 @@ out/
 # Smoke test bundle
 .smoke/
 
+# Tauri / Rust
+/src-tauri/target/
+/src-tauri/gen/
+dist/
+
 # Agent instructions
 AGENTS.md
