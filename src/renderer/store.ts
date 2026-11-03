@@ -200,13 +200,17 @@ export const useStore = create<AppState>()((set, get) => ({
       }
     });
 
-    const [library, settings, updates] = await Promise.all([
-      api.getLibrary(),
-      api.getSettings(),
-      api.checkForUpdates(false),
-    ]);
+    // Library and settings are what the UI renders, so don't hold them behind
+    // the update sweep: a cold cache means 28 network checks (the old code made
+    // the first launch show "no ports" until that finished).
+    const [library, settings] = await Promise.all([api.getLibrary(), api.getSettings()]);
     if (library.ok) set({ library: library.data });
     if (settings.ok) set({ settings: settings.data });
+    for (const result of [library, settings]) {
+      if (!result.ok) get().pushError(result.error);
+    }
+
+    const updates = await api.checkForUpdates(false);
     if (updates.ok) {
       set({ updateInfo: updates.data.ports, selfUpdate: updates.data.self });
       const hasUpdate =
@@ -214,9 +218,8 @@ export const useStore = create<AppState>()((set, get) => ({
       if (hasUpdate) {
         set({ updateDialogOpen: true });
       }
-    }
-    for (const result of [library, settings, updates]) {
-      if (!result.ok) get().pushError(result.error);
+    } else {
+      get().pushError(updates.error);
     }
 
     setInterval(() => {
@@ -279,12 +282,10 @@ export const useStore = create<AppState>()((set, get) => ({
       get().pushError(result.error);
       return;
     }
-    // The new build has been downloaded and launched (or this app is about to
-    // exit). Drop the badge now so the header does not keep advertising an
-    // update that is already in flight.
-    set((state) => ({
-      selfUpdate: state.selfUpdate ? { ...state.selfUpdate, hasUpdate: false } : null,
-    }));
+    // Windows and the AppImage path exit the app here, so the badge no longer
+    // matters. The Linux package path only opens the .deb and returns, so keep
+    // the badge: nothing has been installed until the user runs the package
+    // and relaunches (the update check clears it then).
   },
 
   async install(portId) {

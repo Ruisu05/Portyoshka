@@ -29,6 +29,17 @@ impl AppPaths {
 }
 
 pub fn home_dir() -> PathBuf {
+    // On Windows the shell home is USERPROFILE (what Electron's
+    // `app.getPath('home')` returned). Dev shells (Git Bash/MSYS/Cygwin) often
+    // export a Unix-style HOME, so it must not win there.
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            if !profile.is_empty() {
+                return PathBuf::from(profile);
+            }
+        }
+    }
     if let Some(home) = std::env::var_os("HOME") {
         if !home.is_empty() {
             return PathBuf::from(home);
@@ -94,6 +105,45 @@ pub fn safe_join(base: &Path, child: &str) -> AppResult<PathBuf> {
         .with_detail(child));
     }
     Ok(normalized)
+}
+
+/// `path.resolve` equivalent: make the path absolute (against the process CWD)
+/// and remove `.` / `..` segments.
+pub fn absolute_path(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    normalize_path(&absolute)
+}
+
+/// Compares two paths the way the user expects: case-insensitively on Windows,
+/// exactly on other platforms.
+pub fn same_path(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+/// Formats a path with forward slashes (used when storing paths in JSON).
+pub fn forward_slashes(path: &Path) -> String {
+    let mut out = String::new();
+    for component in path.components() {
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(&component.as_os_str().to_string_lossy());
+    }
+    out
 }
 
 /// Lexically normalises `.` and `..` without touching the filesystem.

@@ -3,12 +3,20 @@ import { useStore } from './store';
 import { LibraryView } from './components/Views';
 import { ModsView } from './components/ModsView';
 import { DownloadsView } from './components/DownloadsView';
-import { WindowControls } from './components/TitleBar';
+import { WindowControls, WindowResizeHandles } from './components/TitleBar';
 import { UpdateDialog } from './components/UpdateDialog';
 import { RomPromptDialog } from './components/RomPromptDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { UninstallDialog } from './components/UninstallDialog';
 import { Toasts } from './components/Toasts';
+
+// Windows gets its frameless-window drag/resize from WebView2 non-client
+// regions; Linux and macOS need Tauri's data attribute and explicit resize
+// grips instead (the Electron-only `-webkit-app-region` CSS does nothing there).
+const IS_WINDOWS = /Windows NT/i.test(navigator.userAgent);
+const WINDOW_DRAG_REGION: Record<string, string> = IS_WINDOWS
+  ? {}
+  : { 'data-tauri-drag-region': 'deep' };
 
 function MarkIcon({ size = 18 }: { size?: number }) {
   return (
@@ -146,7 +154,7 @@ export function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" {...WINDOW_DRAG_REGION}>
         <div className="brand">
           <span className="brand-mark">
             <MarkIcon />
@@ -273,6 +281,7 @@ export function App() {
       {romPrompt && <RomPromptDialog />}
       {uninstallPrompt && <UninstallDialog />}
       {settingsDialogOpen && <SettingsDialog />}
+      <WindowResizeHandles />
       <Toasts />
     </div>
   );

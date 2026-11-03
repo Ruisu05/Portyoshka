@@ -46,8 +46,8 @@ fn download_failed(detail: impl Into<String>) -> AppError {
 }
 
 fn is_disk_full(err: &std::io::Error) -> bool {
-    // ENOSPC (Linux/macOS) and ERROR_DISK_FULL (Windows).
-    matches!(err.raw_os_error(), Some(28) | Some(112))
+    // ENOSPC, ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39).
+    matches!(err.raw_os_error(), Some(28) | Some(39) | Some(112))
 }
 
 fn io_failure(err: std::io::Error) -> AppError {

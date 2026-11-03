@@ -7,6 +7,10 @@
 //! registry (`*`, `?`, `[...]`, `{a,b}` and `**`) as long as
 //! `literal_separator` is enabled: like minimatch, `*` and `?` never cross a
 //! directory separator, and `**/` matches zero or more leading directories.
+//!
+//! Known divergences (unused by the current registry): globset's `*` also
+//! matches dotfiles (minimatch's default `dot: false` does not), and a leading
+//! `!` is not a negation pattern here (minimatch inverts it).
 
 use std::path::Path;
 

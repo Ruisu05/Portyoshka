@@ -95,20 +95,34 @@ pub async fn import_rom_for_port(
     }
 
     if let Some(existing) = state.db.get_rom_by_sha1(&file_hashes.sha1) {
-        state.db.link_port_rom(&port.id, &existing.sha1);
+        state.db.link_port_rom(&port.id, &existing.sha1)?;
         return Ok(RomStatus {
             linked: true,
-            unverified: false,
+            // A port without a published hash list accepts any dump: report it
+            // as unverified here too instead of hard-coding `false` (the
+            // Electron build got this wrong for already-cached ROMs).
+            unverified,
             rom: Some(existing),
         });
     }
 
     let cached_path = cached_rom_path(state, &file_hashes.sha1, &extension);
-    std::fs::create_dir_all(&state.paths.roms_dir).map_err(rom_copy_error)?;
-    std::fs::copy(source_path, &cached_path).map_err(rom_copy_error)?;
-    let size = std::fs::metadata(&cached_path)
-        .map_err(rom_copy_error)?
-        .len();
+    // A ROM can be hundreds of megabytes: keep the copy off the async worker.
+    let copy_source = source_path.to_path_buf();
+    let copy_target = cached_path.clone();
+    let roms_dir = state.paths.roms_dir.clone();
+    let size = tauri::async_runtime::spawn_blocking(move || -> AppResult<u64> {
+        std::fs::create_dir_all(&roms_dir).map_err(rom_copy_error)?;
+        std::fs::copy(&copy_source, &copy_target).map_err(rom_copy_error)?;
+        std::fs::metadata(&copy_target)
+            .map(|metadata| metadata.len())
+            .map_err(rom_copy_error)
+    })
+    .await
+    .map_err(|err| {
+        AppError::unknown("Could not copy the ROM into the local ROM library")
+            .with_detail(err.to_string())
+    })??;
 
     let rom = RomRecord {
         sha1: file_hashes.sha1.clone(),
@@ -119,8 +133,8 @@ pub async fn import_rom_for_port(
         size,
         validated_at: now_ms(),
     };
-    state.db.insert_rom(&rom);
-    state.db.link_port_rom(&port.id, &rom.sha1);
+    state.db.insert_rom(&rom)?;
+    state.db.link_port_rom(&port.id, &rom.sha1)?;
     Ok(RomStatus {
         linked: true,
         unverified,

@@ -55,30 +55,28 @@ impl InstallQueue {
     }
 
     pub fn cancel(&self, port_id: &str) -> Result<(), AppErrorInfo> {
-        let running_token = {
-            let inner = self.lock();
+        // Resolve "running or queued" in a single critical section: splitting
+        // the checks lets `pump()` promote a queued port in between, which made
+        // Cancel report success while the install kept running.
+        let (running_token, removed) = {
+            let mut inner = self.lock();
             if inner.current.as_deref() == Some(port_id) {
-                inner.tokens.get(port_id).cloned()
+                (inner.tokens.get(port_id).cloned(), None)
             } else {
-                None
+                let position = inner.queue.iter().position(|item| item.port_id == port_id);
+                match position {
+                    Some(position) => {
+                        inner.tokens.remove(port_id);
+                        (None, inner.queue.remove(position))
+                    }
+                    None => (None, None),
+                }
             }
         };
         if let Some(token) = running_token {
             token.cancel();
             return Ok(());
         }
-
-        let removed = {
-            let mut inner = self.lock();
-            let position = inner.queue.iter().position(|item| item.port_id == port_id);
-            match position {
-                Some(position) => {
-                    inner.tokens.remove(port_id);
-                    inner.queue.remove(position)
-                }
-                None => None,
-            }
-        };
         if let Some(item) = removed {
             let _ = item.reply.send(Err(AppError::cancelled().info()));
         }

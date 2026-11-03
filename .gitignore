@@ -99,5 +99,8 @@ out/
 /src-tauri/gen/
 dist/
 
+# Local code-signing config (contains a certificate password)
+signing.conf.json
+
 # Agent instructions
 AGENTS.md

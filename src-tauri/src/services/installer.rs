@@ -33,6 +33,74 @@ pub fn resolve_install_dir(state: &AppState, port_id: &str) -> PathBuf {
     state.install_dir_for(port_id)
 }
 
+/// Refuses install directories that are shared or sensitive: the install root,
+/// the user's home, the app data dir, or another installed port's directory. The
+/// install swap deletes the target tree, so pointing an override at a shared
+/// folder (the Settings dialog shows the root right above the override field)
+/// would take unrelated installs, saves and mods with it. The uninstaller uses
+/// the same guard.
+pub fn ensure_install_dir_is_private(
+    state: &AppState,
+    port_id: &str,
+    install_dir: &Path,
+) -> AppResult<()> {
+    use crate::paths::{absolute_path, same_path};
+    let target = absolute_path(install_dir);
+    let protected: [(PathBuf, &str); 3] = [
+        (
+            absolute_path(&state.root_install_dir()),
+            "the shared install root",
+        ),
+        (absolute_path(&state.home_dir), "your home directory"),
+        (
+            absolute_path(&state.paths.data_dir),
+            "the Portyoshka data directory",
+        ),
+    ];
+    for (dir, label) in protected {
+        if same_path(&dir, &target) {
+            return Err(AppError::unknown(format!(
+                "Refusing to install into \"{}\" because it is {label}. Choose a per-port install directory in Settings.",
+                target.display()
+            )));
+        }
+    }
+    for installed in state.db.list_installed() {
+        if installed.id == port_id {
+            continue;
+        }
+        let other = absolute_path(Path::new(&installed.install_path));
+        if same_path(&other, &target) {
+            return Err(AppError::unknown(format!(
+                "Refusing to install into \"{}\" because it already holds {}. Choose a per-port install directory in Settings.",
+                target.display(),
+                installed.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Removes `.staging-<ms>` / `.old-<ms>` siblings left behind by a crashed or
+/// killed install, so they don't accumulate next to the install directory.
+fn cleanup_stale_install_siblings(install_dir: &Path) {
+    let (Some(parent), Some(name)) = (install_dir.parent(), install_dir.file_name()) else {
+        return;
+    };
+    let name = name.to_string_lossy();
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if file_name.starts_with(&format!("{name}.staging-"))
+            || file_name.starts_with(&format!("{name}.old-"))
+        {
+            remove_dir_all_quiet(&entry.path());
+        }
+    }
+}
+
 /// Emits `install-progress` events for one port. Cloned into the downloader and
 /// extractor progress callbacks (which must be `'static`), hence the owned
 /// `AppHandle` instead of a `&AppState`.
@@ -92,6 +160,10 @@ pub async fn install_port(
     let progress = ProgressEmitter::new(state, port_id);
     progress.emit(InstallStage::CheckingRelease, 0.0, 0, 0, None);
 
+    let install_dir = resolve_install_dir(state, port_id);
+    ensure_install_dir_is_private(state, port_id, &install_dir)?;
+    cleanup_stale_install_siblings(&install_dir);
+
     let github_token = state.github_token();
     let release = http::get_latest_release(
         &state.http,
@@ -107,11 +179,11 @@ pub async fn install_port(
     )?;
     let kind = extractor::detect_archive_kind(&asset.name);
 
-    let install_dir = resolve_install_dir(state, port_id);
-    let archive_path = state
-        .paths
-        .tmp_dir
-        .join(format!("{port_id}-{}-{}", release.tag, asset.name));
+    let archive_path = state.paths.tmp_dir.join(format!(
+        "{port_id}-{}-{}",
+        release.tag,
+        safe_file_name(&asset.name)
+    ));
     let staging_dir = sibling_dir(&install_dir, "staging");
     let backup_dir = sibling_dir(&install_dir, "old");
 
@@ -138,7 +210,7 @@ pub async fn install_port(
         Ok(installed) => Ok(installed),
         Err(err) => {
             remove_dir_all_quiet(&staging_dir);
-            Err(map_install_error(err, cancel))
+            Err(map_install_error(err))
         }
     }
 }
@@ -148,6 +220,32 @@ pub async fn install_port(
 /// `create_dir_all(staging)`.
 fn sibling_dir(install_dir: &Path, kind: &str) -> PathBuf {
     PathBuf::from(format!("{}.{}-{}", install_dir.display(), kind, now_ms()))
+}
+
+/// Release asset names are remote data; strip path separators and anything else
+/// that could escape the app's temp directory when used as a file name.
+fn safe_file_name(name: &str) -> String {
+    let last = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_start_matches('.');
+    let cleaned: String = last
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | '+') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "asset".to_string()
+    } else {
+        cleaned
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -284,9 +382,17 @@ async fn stage_and_swap(
 
     if !install_dir.exists() {
         if let Some(restore_from) = latest_backup_dir(&state.paths.data_dir, &port.id) {
-            restore_backup(&restore_from, staging_dir)?;
+            // Ports whose executable lives in a versioned subfolder must have
+            // their backup remapped onto the new executable's folder.
+            restore_backup(&restore_from, staging_dir, preserve_into.as_deref())?;
         }
     }
+
+    // Validate the staged release *before* touching the working install: the
+    // Electron build discovered a missing executable only after the old
+    // directory had been swapped out and deleted, which lost the user's
+    // previous (working) install when an asset was mis-packaged.
+    resolve_executable(state, staging_dir, executable_spec)?;
 
     if install_dir.exists() {
         remove_dir_all_quiet(backup_dir);
@@ -298,19 +404,34 @@ async fn stage_and_swap(
         }
         return Err(install_io(err));
     }
-    remove_dir_all_quiet(backup_dir);
 
-    let executable_path = resolve_executable(state, install_dir, executable_spec)?;
-    set_executable_permissions(state.platform, &executable_path)?;
-
-    let installed = InstalledPort {
-        id: port.id.clone(),
-        version: release.tag.clone(),
-        install_path: install_dir.to_string_lossy().into_owned(),
-        executable_path: executable_path.to_string_lossy().into_owned(),
-        updated_at: now_ms(),
+    // Finalize and only drop the old install once the new one is complete and
+    // persisted; a failure here rolls back to the previous version instead of
+    // leaving a half-installed tree.
+    let finalize = (|| -> AppResult<InstalledPort> {
+        let executable_path = resolve_executable(state, install_dir, executable_spec)?;
+        set_executable_permissions(state.platform, &executable_path)?;
+        let installed = InstalledPort {
+            id: port.id.clone(),
+            version: release.tag.clone(),
+            install_path: install_dir.to_string_lossy().into_owned(),
+            executable_path: executable_path.to_string_lossy().into_owned(),
+            updated_at: now_ms(),
+        };
+        state.db.upsert_installed(&installed)?;
+        Ok(installed)
+    })();
+    let installed = match finalize {
+        Ok(installed) => installed,
+        Err(err) => {
+            remove_dir_all_quiet(install_dir);
+            if backup_dir.exists() {
+                let _ = std::fs::rename(backup_dir, install_dir);
+            }
+            return Err(err);
+        }
     };
-    state.db.upsert_installed(&installed);
+    remove_dir_all_quiet(backup_dir);
 
     progress.emit(InstallStage::Done, 100.0, 0, 0, None);
     Ok(installed)
@@ -328,8 +449,9 @@ fn with_detail(err: AppError, detail: Option<String>) -> AppError {
 }
 
 fn install_io(err: std::io::Error) -> AppError {
-    // ENOSPC on Unix, ERROR_DISK_FULL on Windows.
-    if matches!(err.raw_os_error(), Some(28) | Some(112)) {
+    // ENOSPC on Unix, ERROR_DISK_FULL (112) / ERROR_HANDLE_DISK_FULL (39) on
+    // Windows (both surface as ENOSPC in Node, which the TS build mapped).
+    if matches!(err.raw_os_error(), Some(28) | Some(39) | Some(112)) {
         return AppError::new(
             ErrorCode::DiskFull,
             "Not enough disk space to finish the install.",
@@ -339,11 +461,11 @@ fn install_io(err: std::io::Error) -> AppError {
     AppError::new(ErrorCode::Unknown, "Install failed unexpectedly").with_detail(err.to_string())
 }
 
-fn map_install_error(err: AppError, cancel: &CancellationToken) -> AppError {
+fn map_install_error(err: AppError) -> AppError {
     let info = err.info();
-    if info.code == ErrorCode::Cancelled
-        || (cancel.is_cancelled() && info.code != ErrorCode::DiskFull)
-    {
+    // Only a real cancellation should read as "Install cancelled"; errors that
+    // surface *after* the user pressed Cancel keep their actual cause.
+    if info.code == ErrorCode::Cancelled {
         return install_cancelled();
     }
     if info.code == ErrorCode::DiskFull {
@@ -545,7 +667,48 @@ fn latest_backup_dir(data_dir: &Path, port_id: &str) -> Option<PathBuf> {
     candidates.into_iter().next().map(|(_, path)| path)
 }
 
-fn restore_backup(backup_dir: &Path, staging_dir: &Path) -> AppResult<()> {
+#[derive(Default, serde::Deserialize)]
+struct BackupMetadata {
+    #[serde(rename = "relativeToExecutable", default)]
+    relative_to_executable: bool,
+    #[serde(rename = "exeBase", default)]
+    exe_base: Option<String>,
+}
+
+/// Maps a backup-relative path onto the new install. For ports whose executable
+/// sits in a versioned subfolder, files stored under the old folder are moved
+/// under the new one (the version in the folder name changes between releases);
+/// everything else keeps its install-relative path.
+fn remap_restore_target(
+    relative: &Path,
+    old_exe_base: Option<&Path>,
+    new_exe_base: Option<&Path>,
+) -> Option<PathBuf> {
+    let old_base = old_exe_base.filter(|base| !base.as_os_str().is_empty())?;
+    let new_base = new_exe_base?;
+    let inside = relative.strip_prefix(old_base).ok()?;
+    if inside.as_os_str().is_empty() {
+        return None;
+    }
+    Some(new_base.join(inside))
+}
+
+/// Restores the newest `keepSettings` backup into the freshly extracted staging
+/// directory.
+fn restore_backup(
+    backup_dir: &Path,
+    staging_dir: &Path,
+    new_exe_base: Option<&Path>,
+) -> AppResult<()> {
+    let metadata = std::fs::read(backup_dir.join("backup.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<BackupMetadata>(&bytes).ok())
+        .unwrap_or_default();
+    let old_exe_base = metadata
+        .exe_base
+        .as_deref()
+        .map(Path::new)
+        .filter(|base| !base.as_os_str().is_empty());
     for entry in WalkDir::new(backup_dir)
         .follow_links(false)
         .into_iter()
@@ -558,7 +721,17 @@ fn restore_backup(backup_dir: &Path, staging_dir: &Path) -> AppResult<()> {
         let Ok(relative) = entry.path().strip_prefix(backup_dir) else {
             continue;
         };
-        copy_file_creating_parents(entry.path(), &staging_dir.join(relative))?;
+        // Metadata is bookkeeping, not user data.
+        if relative == Path::new("backup.json") {
+            continue;
+        }
+        let target = if metadata.relative_to_executable {
+            remap_restore_target(relative, old_exe_base, new_exe_base)
+                .unwrap_or_else(|| staging_dir.join(relative))
+        } else {
+            staging_dir.join(relative)
+        };
+        copy_file_creating_parents(entry.path(), &target)?;
     }
     Ok(())
 }
@@ -594,7 +767,10 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::{glob_matcher, has_glob_chars, is_path_inside, latest_backup_dir, pick_asset};
+    use super::{
+        glob_matcher, has_glob_chars, is_path_inside, latest_backup_dir, pick_asset,
+        remap_restore_target, safe_file_name,
+    };
     use crate::error::ErrorCode;
     use crate::models::ReleaseAsset;
 
@@ -712,5 +888,46 @@ mod tests {
         assert!(name == "1.0.0-1000" || name == "1.0.0-2000", "got {name}");
 
         let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn remaps_backup_files_onto_the_new_executable_folder() {
+        let old_base = Path::new("Snap64Recomp-v1.0.0");
+        let new_base = Path::new("/staging/Snap64Recomp-v1.0.1");
+        assert_eq!(
+            remap_restore_target(
+                Path::new("Snap64Recomp-v1.0.0/saves/slot1.sav"),
+                Some(old_base),
+                Some(new_base)
+            ),
+            Some(new_base.join("saves/slot1.sav"))
+        );
+        // A file outside the executable folder keeps its install-relative path.
+        assert_eq!(
+            remap_restore_target(Path::new("other/data.bin"), Some(old_base), Some(new_base)),
+            None
+        );
+        // Backups from older builds have no metadata: copy as-is.
+        assert_eq!(
+            remap_restore_target(Path::new("saves/slot1.sav"), None, Some(new_base)),
+            None
+        );
+        assert_eq!(
+            remap_restore_target(
+                Path::new("Snap64Recomp-v1.0.0"),
+                Some(old_base),
+                Some(new_base)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn sanitizes_remote_asset_names() {
+        assert_eq!(safe_file_name("game-Win64.zip"), "game-Win64.zip");
+        assert_eq!(safe_file_name("../../evil.exe"), "evil.exe");
+        assert_eq!(safe_file_name("folder\\nested.tar.gz"), "nested.tar.gz");
+        assert_eq!(safe_file_name("..."), "asset");
+        assert_eq!(safe_file_name(""), "asset");
     }
 }

@@ -13,9 +13,13 @@
 //!
 //! Documents are parsed into a [`Value`] tree that preserves property order,
 //! so fields this port does not know about survive a read/modify/write cycle.
-//! Double quotes inside string values are escaped as `\"` (a lone backslash,
-//! as found in Windows paths, is left untouched); `\` followed by a quote is
-//! decoded back into a quote when parsing.
+//!
+//! Strings are **raw, NUL-terminated bytes**: binary VDF has no escape
+//! processing (unlike the text format). Steam itself stores Windows paths with
+//! single backslashes and the reference `steam-shortcut-editor` writes values
+//! such as `"C:\Program Files\Game\game.exe"` — quotes included — verbatim.
+//! Escaping quotes here would corrupt those values when a shortcut is added or
+//! removed, so this writer only rejects embedded NULs.
 
 use crate::error::{AppError, AppResult};
 
@@ -165,19 +169,15 @@ impl<'a> Reader<'a> {
             .map_err(|_| parse_error("property name is not valid UTF-8"))
     }
 
-    fn read_escaped_string(&mut self) -> AppResult<String> {
+    /// Reads a string value: raw bytes up to the NUL terminator, no unescaping.
+    fn read_string(&mut self) -> AppResult<String> {
         let mut bytes = Vec::new();
         loop {
             let byte = self.read_u8()?;
-            match byte {
-                0 => break,
-                b'\\' if self.data.get(self.pos) == Some(&b'"') => {
-                    // Escaped quote: consume the quote as well.
-                    self.pos += 1;
-                    bytes.push(b'"');
-                }
-                other => bytes.push(other),
+            if byte == 0 {
+                break;
             }
+            bytes.push(byte);
         }
         String::from_utf8(bytes).map_err(|_| parse_error("string value is not valid UTF-8"))
     }
@@ -195,7 +195,7 @@ impl<'a> Reader<'a> {
             let key = self.read_key()?;
             let value = match type_byte {
                 TYPE_OBJECT => self.read_object(depth + 1)?,
-                TYPE_STRING => Value::String(self.read_escaped_string()?),
+                TYPE_STRING => Value::String(self.read_string()?),
                 TYPE_INT32 => Value::Int(self.read_i32()?),
                 TYPE_UINT64 => Value::UInt64(self.read_u64()?),
                 other => {
@@ -237,20 +237,15 @@ fn write_cstring(value: &str, out: &mut Vec<u8>) -> AppResult<()> {
     Ok(())
 }
 
-/// Writes string *values*. Only double quotes are escaped; backslashes are kept
-/// verbatim so Windows paths survive Steam's readers unchanged.
-fn write_escaped_string(value: &str, out: &mut Vec<u8>) -> AppResult<()> {
+/// Writes string *values* as raw, NUL-terminated bytes (binary VDF has no
+/// escaping — see the module docs).
+fn write_string(value: &str, out: &mut Vec<u8>) -> AppResult<()> {
     if value.as_bytes().contains(&0) {
         return Err(write_error(
             "strings containing NUL bytes are not supported",
         ));
     }
-    for byte in value.bytes() {
-        if byte == b'"' {
-            out.push(b'\\');
-        }
-        out.push(byte);
-    }
+    out.extend_from_slice(value.as_bytes());
     out.push(0);
     Ok(())
 }
@@ -269,7 +264,7 @@ fn write_object(entries: &[(String, Value)], out: &mut Vec<u8>, depth: usize) ->
             Value::String(value) => {
                 out.push(TYPE_STRING);
                 write_cstring(key, out)?;
-                write_escaped_string(value, out)?;
+                write_string(value, out)?;
             }
             Value::Int(value) => {
                 out.push(TYPE_INT32);
@@ -368,7 +363,10 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_escaped_quotes_and_backslashes() {
+    fn preserves_raw_quotes_and_backslashes() {
+        // Steam/steam-shortcut-editor store paths (quoted when they contain
+        // spaces) and backslashes verbatim; binary VDF has no escaping. A
+        // read/modify/write cycle must not introduce backslashes before quotes.
         let mut original = Vec::new();
         original.push(TYPE_OBJECT);
         original.extend_from_slice(b"shortcuts\0");
@@ -376,25 +374,27 @@ mod tests {
         original.extend_from_slice(b"0\0");
         original.push(TYPE_STRING);
         original.extend_from_slice(b"AppName\0");
-        // `\"` escapes are what other KeyValues writers emit for quotes.
-        original.extend_from_slice(b"Quoted \\\"Name\\\"\0");
+        original.extend_from_slice(b"My \"Quoted\" Game\0");
         original.push(TYPE_STRING);
         original.extend_from_slice(b"exe\0");
-        original.extend_from_slice(b"C:\\dir with space\\game.exe\0");
+        original.extend_from_slice(b"\"C:\\Program Files\\Game\\game.exe\"\0");
         original.push(TYPE_END); // shortcut
         original.push(TYPE_END); // shortcuts
         original.push(TYPE_END); // root
 
         let parsed = parse(&original).expect("parse");
-        assert_eq!(
-            parsed
-                .get("shortcuts")
-                .and_then(Value::as_object)
-                .and_then(|shortcuts| shortcuts[0].1.get("AppName"))
-                .and_then(Value::as_str),
-            Some("Quoted \"Name\"")
+        let shortcut = parsed
+            .get("shortcuts")
+            .and_then(Value::as_object)
+            .and_then(|shortcuts| shortcuts[0].1.get("exe"))
+            .and_then(Value::as_str);
+        assert_eq!(shortcut, Some("\"C:\\Program Files\\Game\\game.exe\""));
+        let written = write(&parsed).expect("write");
+        assert_eq!(written, original);
+        assert!(
+            !written.windows(2).any(|pair| pair == b"\\\""),
+            "quotes must stay raw"
         );
-        assert_eq!(write(&parsed).expect("write"), original);
     }
 
     #[test]

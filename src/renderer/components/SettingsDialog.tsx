@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 
 export function SettingsDialog() {
@@ -12,6 +12,15 @@ export function SettingsDialog() {
   const [rootDir, setRootDir] = useState(settings?.rootInstallDir ?? '');
   const [token, setToken] = useState(settings?.githubToken ?? '');
   const [saved, setSaved] = useState(false);
+
+  // Settings can arrive after this dialog opens (the update sweep no longer
+  // blocks startup). Hydrate then, and never save before they are loaded:
+  // saving early used to persist a blank install dir and erase the token.
+  useEffect(() => {
+    if (!settings) return;
+    setRootDir(settings.rootInstallDir);
+    setToken(settings.githubToken);
+  }, [settings]);
 
   const installed = library.filter((l) => l.installed);
 
@@ -91,7 +100,7 @@ export function SettingsDialog() {
           <button className="btn btn-quiet" onClick={() => setSettingsDialogOpen(false)}>
             Close
           </button>
-          <button className="btn btn-primary" onClick={() => void save()}>
+          <button className="btn btn-primary" disabled={!settings} onClick={() => void save()}>
             Save
           </button>
         </div>

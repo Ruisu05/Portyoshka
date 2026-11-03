@@ -14,7 +14,9 @@ pub async fn launch_start(
     state: State<'_, Arc<AppState>>,
     port_id: String,
 ) -> Result<(), AppErrorInfo> {
-    let entry = get_library_entry(&state, &port_id)?;
+    let app_state = Arc::clone(state.inner());
+    // Building the library reads every installed port and Steam shortcuts.
+    let entry = crate::commands::blocking(move || get_library_entry(&app_state, &port_id)).await?;
     let port = entry.port.clone();
     state.launch.launch(&port, &entry).await.map_err(Into::into)
 }

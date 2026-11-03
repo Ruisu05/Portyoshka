@@ -83,8 +83,10 @@ impl AppError {
     /// Maps a filesystem error, promoting out-of-space failures to DISK_FULL.
     pub fn io(context: impl Into<String>, err: std::io::Error) -> Self {
         let context = context.into();
-        // ENOSPC (Linux/macOS) and ERROR_DISK_FULL (Windows).
-        if matches!(err.raw_os_error(), Some(28) | Some(112)) {
+        // ENOSPC (Linux/macOS), ERROR_DISK_FULL (112) and
+        // ERROR_HANDLE_DISK_FULL (39) on Windows; libuv reports both Windows
+        // codes as ENOSPC, so the Electron build mapped them to DISK_FULL too.
+        if matches!(err.raw_os_error(), Some(28) | Some(39) | Some(112)) {
             return Self::new(
                 ErrorCode::DiskFull,
                 "Not enough disk space to finish the operation.",

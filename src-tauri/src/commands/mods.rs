@@ -128,7 +128,10 @@ pub async fn steam_add_shortcut(
     icon_data: Option<String>,
 ) -> Result<String, AppErrorInfo> {
     let state = Arc::clone(state.inner());
-    let entry = get_library_entry(&state, &port_id)?;
+    let lookup_state = Arc::clone(&state);
+    let lookup_id = port_id.clone();
+    let entry =
+        crate::commands::blocking(move || get_library_entry(&lookup_state, &lookup_id)).await?;
     let installed = entry
         .installed
         .clone()
@@ -159,7 +162,10 @@ pub async fn steam_remove_shortcut(
     port_id: String,
 ) -> Result<(), AppErrorInfo> {
     let state = Arc::clone(state.inner());
-    let entry = get_library_entry(&state, &port_id)?;
+    let lookup_state = Arc::clone(&state);
+    let lookup_id = port_id.clone();
+    let entry =
+        crate::commands::blocking(move || get_library_entry(&lookup_state, &lookup_id)).await?;
     let installed = entry
         .installed
         .clone()
@@ -172,16 +178,14 @@ pub async fn steam_remove_shortcut(
         &installed.executable_path,
     )?;
 
+    // Match Electron's `fs.rmSync(iconPath, { force: true })`: a locked icon
+    // file must not turn an otherwise successful shortcut removal into an error.
     let icon_path = state
         .paths
         .data_dir
         .join("icons")
         .join(format!("{port_id}.png"));
-    match std::fs::remove_file(&icon_path) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(AppError::io("Could not remove the shortcut icon", err).into()),
-    }
+    let _ = std::fs::remove_file(&icon_path);
     Ok(())
 }
 

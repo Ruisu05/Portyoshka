@@ -189,14 +189,18 @@ function initNativeDragDrop(): void {
       const y = payload.position.y / ratio;
       const target = document.elementFromPoint(x, y)?.closest('[data-port-id]');
       const portId = (target as HTMLElement | null)?.dataset.portId;
-      if (!portId) return;
       if (payload.type === 'drop') {
+        if (!portId) return;
         window.dispatchEvent(
           new CustomEvent<DragDetail>(ROM_DROP_EVENT, { detail: { portId, paths: payload.paths } }),
         );
-      } else {
-        window.dispatchEvent(new CustomEvent<DragDetail>(DRAG_OVER_EVENT, { detail: { portId } }));
+        return;
       }
+      // Enter/over: always re-broadcast, with `portId` undefined when the
+      // pointer is not above a card. `useRomDrop` clears the highlight for
+      // every card whose id does not match, so moving off a card stops it
+      // glowing instead of leaving a stale drop hint.
+      window.dispatchEvent(new CustomEvent<DragDetail>(DRAG_OVER_EVENT, { detail: { portId } }));
     })
     .catch(() => {
       // Drag-and-drop is a nicety; a failed subscription must not break the app.

@@ -37,7 +37,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf squashfs-tools rpm
       - name: Set version from tag
         shell: bash
         run: |
@@ -69,20 +69,54 @@ jobs:
             echo "WINDOWS_CERT_FILE=$RUNNER_TEMP/windows-cert.pfx"
             echo "WINDOWS_CERT_PASSWORD=$WINDOWS_CERT_PASSWORD"
           } >> "$GITHUB_ENV"
-      - run: npm run build
-      - name: Sign Windows binaries
+      - name: Configure Tauri code signing (Windows)
         if: runner.os == 'Windows' && env.WINDOWS_CERT_FILE != ''
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          $files = @(
-            "src-tauri/target/release/portyoshka.exe",
-            (Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe").FullName
-          )
-          foreach ($file in $files) {
+          if (-not $signtool) { throw "signtool.exe not found" }
+          # Tauri's signCommand runs inside the bundler, so the app executable
+          # that ends up *inside* the installer is signed too (signing it after
+          # the bundle step would only sign the outer installer).
+          $config = @{
+            bundle = @{
+              windows = @{
+                signCommand = @{
+                  cmd  = $signtool
+                  args = @(
+                    'sign',
+                    '/f', $env:WINDOWS_CERT_FILE,
+                    '/p', $env:WINDOWS_CERT_PASSWORD,
+                    '/tr', 'http://timestamp.digicert.com',
+                    '/td', 'sha256',
+                    '/fd', 'sha256',
+                    '%1'
+                  )
+                }
+              }
+            }
+          }
+          $config | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM signing.conf.json
+          "EXTRA_BUILD_ARGS=--config signing.conf.json" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build
+        shell: bash
+        run: npm run build -- $EXTRA_BUILD_ARGS
+      - name: Remove signing config
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_FILE != ''
+        shell: pwsh
+        run: Remove-Item -Force signing.conf.json
+      - name: Sign Windows installer
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_FILE != ''
+        shell: pwsh
+        run: |
+          # The bundler signs the app executable via signCommand; sign the
+          # installer itself as a final step as well.
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          foreach ($file in Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe") {
             & $signtool sign /f "$env:WINDOWS_CERT_FILE" /p "$env:WINDOWS_CERT_PASSWORD" `
-              /tr http://timestamp.digicert.com /td sha256 /fd sha256 $file
+              /tr http://timestamp.digicert.com /td sha256 /fd sha256 $file.FullName
           }
       - name: Rename artifacts
         shell: bash

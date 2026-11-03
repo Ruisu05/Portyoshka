@@ -231,7 +231,7 @@ impl LaunchManager {
             }
         }
 
-        self.spawn_child(&port.id, &executable_path, &args, &exe_dir, false);
+        self.spawn_child(&port.id, &executable_path, &args, &exe_dir, false)?;
         Ok(())
     }
 
@@ -269,7 +269,7 @@ impl LaunchManager {
         args: &[String],
         cwd: &Path,
         relaunched: bool,
-    ) {
+    ) -> AppResult<()> {
         let mut command = Command::new(executable);
         command
             .args(args)
@@ -293,21 +293,19 @@ impl LaunchManager {
 
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(_) => {
-                // Node emits `error` on the Child object; `launch()` itself
-                // still resolves. Reproduce that event order.
-                self.safe_emit(MainEvent::LaunchExit {
-                    port_id: port_id.to_string(),
-                    code: None,
-                    signal: None,
-                    failed: true,
-                });
-                self.safe_emit(MainEvent::LaunchOutput {
-                    port_id: port_id.to_string(),
-                    stream: OutputStream::Stderr,
-                    data: format!("Failed to start: {}\n", executable.display()),
-                });
-                return;
+            Err(err) => {
+                // Report synchronously through the command result: the renderer
+                // clears the port's log/exit state once `launch_start` resolves,
+                // so an event emitted here would race with that reset and could
+                // disappear.
+                return Err(AppError::new(
+                    ErrorCode::LaunchFailed,
+                    format!(
+                        "Could not start the game executable: {}",
+                        executable.display()
+                    ),
+                )
+                .with_detail(err.to_string()));
             }
         };
 
@@ -390,11 +388,27 @@ impl LaunchManager {
                     port_id: port_id.clone(),
                 });
                 manager.remove_if_same(&port_id, &record);
-                manager.spawn_child(&port_id, &executable, &args, &cwd, true);
+                if let Err(err) = manager.spawn_child(&port_id, &executable, &args, &cwd, true) {
+                    // No command response to carry this error during a
+                    // relaunch, so fall back to events.
+                    manager.safe_emit(MainEvent::LaunchExit {
+                        port_id: port_id.clone(),
+                        code: None,
+                        signal: None,
+                        failed: true,
+                    });
+                    manager.safe_emit(MainEvent::LaunchOutput {
+                        port_id: port_id.clone(),
+                        stream: OutputStream::Stderr,
+                        data: format!("Failed to start: {err}\n"),
+                    });
+                }
                 return;
             }
             manager.finalize_exit(&port_id, &record, info);
         });
+
+        Ok(())
     }
 
     fn spawn_output_reader(
@@ -489,17 +503,30 @@ impl LaunchManager {
         }
         #[cfg(unix)]
         {
+            // Snapshot descendants *before* signalling: AppImage runtimes fork
+            // the payload into a new session/process group, and once the direct
+            // child dies those children are reparented somewhere `killpg` can no
+            // longer reach. The Electron implementation collects descendant pids
+            // first for exactly this reason.
+            let descendants = descendant_pids(pid);
             signal_process_group(pid, libc::SIGTERM);
-            // AppImage runtimes fork the payload into another session; the
-            // process group covers the common case and the escalation makes
-            // sure a stuck tree cannot survive.
+            for descendant in &descendants {
+                signal_pid(*descendant, libc::SIGTERM);
+            }
             let record = Arc::clone(&record);
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(SIGKILL_AFTER).await;
-                if record.exited.load(Ordering::SeqCst) {
+                // The direct child may have exited on SIGTERM while a
+                // reparented descendant ignored it, so escalate on either.
+                let child_alive = !record.exited.load(Ordering::SeqCst);
+                let descendants_alive = descendants.iter().any(|pid| process_alive(*pid));
+                if !child_alive && !descendants_alive {
                     return;
                 }
                 signal_process_group(record.pid, libc::SIGKILL);
+                for descendant in &descendants {
+                    signal_pid(*descendant, libc::SIGKILL);
+                }
             });
         }
         #[cfg(windows)]
@@ -669,6 +696,79 @@ fn signal_process_group(pid: u32, signal: i32) {
             libc::kill(pid as libc::pid_t, signal as libc::c_int);
         }
     }
+}
+
+/// Signals a single pid, refusing pids that could hit our own process.
+#[cfg(unix)]
+fn signal_pid(pid: u32, signal: i32) {
+    if pid <= 1 || pid == std::process::id() {
+        return;
+    }
+    unsafe {
+        libc::kill(pid as libc::pid_t, signal as libc::c_int);
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    if pid <= 1 || pid == std::process::id() {
+        return false;
+    }
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+/// Descendant pids read from `/proc` (Linux). The Electron implementation did
+/// the same before signalling; on macOS `/proc` doesn't exist and it also got an
+/// empty list, so the process-group signal remains the fallback there.
+#[cfg(target_os = "linux")]
+fn descendant_pids(root_pid: u32) -> Vec<u32> {
+    use std::collections::HashMap;
+
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_string_lossy().parse::<u32>().ok() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some(ppid) = parse_stat_ppid(&stat) else {
+            continue;
+        };
+        children.entry(ppid).or_default().push(pid);
+    }
+
+    let mut descendants = Vec::new();
+    let mut stack = vec![root_pid];
+    while let Some(parent) = stack.pop() {
+        if let Some(children) = children.get(&parent) {
+            for child in children {
+                if !descendants.contains(child) {
+                    descendants.push(*child);
+                    stack.push(*child);
+                }
+            }
+        }
+    }
+    descendants
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn descendant_pids(_root_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+/// Extracts the parent pid from `/proc/<pid>/stat`. The `comm` field is wrapped
+/// in parentheses and may itself contain spaces and parentheses, so the field
+/// after the *last* `)` is the state, followed by the ppid.
+#[cfg(any(target_os = "linux", test))]
+fn parse_stat_ppid(stat: &str) -> Option<u32> {
+    let close = stat.rfind(')')?;
+    stat[close + 1..].split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Windows equivalent of the Electron `taskkill /PID <pid> /T /F` stop.
@@ -846,5 +946,21 @@ mod tests {
         append_tail(&mut tail, &format!("{}é", "x".repeat(4095)));
         assert_eq!(tail.len(), STDERR_TAIL_LIMIT);
         assert!(tail.ends_with('é'));
+    }
+
+    #[test]
+    fn parses_ppid_from_proc_stat() {
+        // Normal line: pid (comm) state ppid ...
+        assert_eq!(
+            parse_stat_ppid("1234 (soh) S 42 1234 1234 0 -1 4194560"),
+            Some(42)
+        );
+        // `comm` may contain spaces and parentheses; only the last `)` counts.
+        assert_eq!(
+            parse_stat_ppid("77 (game (x86-64)) R 1 77 77 0 -1"),
+            Some(1)
+        );
+        assert_eq!(parse_stat_ppid("not a stat line"), None);
+        assert_eq!(parse_stat_ppid("1 (init)"), None);
     }
 }

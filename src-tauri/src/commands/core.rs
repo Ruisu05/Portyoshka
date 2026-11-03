@@ -16,13 +16,21 @@ use crate::state::AppState;
 pub async fn library_get(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<LibraryEntry>, AppErrorInfo> {
-    let update_results = lock_update_results(&state).clone();
-    library::build_library(&state, &update_results).map_err(Into::into)
+    let app_state = Arc::clone(state.inner());
+    crate::commands::blocking(move || {
+        let update_results = lock_update_results(&app_state).clone();
+        library::build_library(&app_state, &update_results)
+    })
+    .await
+    .map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn catalog_get(state: State<'_, Arc<AppState>>) -> Result<Vec<PortConfig>, AppErrorInfo> {
-    library::build_catalog(&state).map_err(Into::into)
+    let app_state = Arc::clone(state.inner());
+    crate::commands::blocking(move || library::build_catalog(&app_state))
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]

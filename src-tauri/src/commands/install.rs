@@ -50,7 +50,10 @@ pub async fn uninstall_start(
         .info());
     }
     let port = get_port_or_err(&port_id)?;
-    uninstall::uninstall_port(&state, port, keep_settings)?;
+    let app_state = Arc::clone(state.inner());
+    // Removing an install tree can take a while: keep it off the async workers.
+    crate::commands::blocking(move || uninstall::uninstall_port(&app_state, port, keep_settings))
+        .await?;
     Ok(())
 }
 
@@ -106,6 +109,7 @@ pub async fn rom_status(
 ) -> Result<RomStatus, AppErrorInfo> {
     // `ipc.ts` looks the entry up in the built library, which also rejects
     // ports that are not visible on this platform.
-    let entry = get_library_entry(&state, &port_id)?;
+    let app_state = Arc::clone(state.inner());
+    let entry = crate::commands::blocking(move || get_library_entry(&app_state, &port_id)).await?;
     Ok(entry.rom_status)
 }

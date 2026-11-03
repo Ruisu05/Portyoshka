@@ -166,22 +166,41 @@ async fn check_one(
 /// reported inside the result (like the Electron implementation) so one bad
 /// repository never fails the whole refresh. Uses a 12 hour cache unless
 /// `force` is set.
+///
+/// The requests run in small chunks: a cold cache otherwise means 28 sequential
+/// network calls (up to ~40 s), which made the very first library render look
+/// empty. Results keep the registry order.
 pub async fn check_for_updates(state: &AppState, force: bool) -> Vec<UpdateCheckResult> {
+    const CHECK_CONCURRENCY: usize = 6;
+
     let token = state.github_token();
-    let mut results = Vec::new();
-    for port in registry::visible_ports_on(state.platform) {
-        match check_one(state, port, token.as_deref(), force).await {
-            Ok(result) => results.push(result),
-            Err(err) => results.push(UpdateCheckResult {
-                port_id: port.id.clone(),
-                installed_version: None,
-                latest_version: String::new(),
-                has_update: false,
-                error: Some(err.info()),
-            }),
-        }
+    let ports = registry::visible_ports_on(state.platform);
+    let mut results = Vec::with_capacity(ports.len());
+    for (chunk_index, chunk) in ports.chunks(CHECK_CONCURRENCY).enumerate() {
+        let outcomes =
+            futures_util::future::join_all(chunk.iter().enumerate().map(|(offset, port)| {
+                let token = token.clone();
+                let index = chunk_index * CHECK_CONCURRENCY + offset;
+                let port: &'static PortConfig = port;
+                async move {
+                    let result = match check_one(state, port, token.as_deref(), force).await {
+                        Ok(result) => result,
+                        Err(err) => UpdateCheckResult {
+                            port_id: port.id.clone(),
+                            installed_version: None,
+                            latest_version: String::new(),
+                            has_update: false,
+                            error: Some(err.info()),
+                        },
+                    };
+                    (index, result)
+                }
+            }))
+            .await;
+        results.extend(outcomes);
     }
-    results
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// Checks Portyoshka's own releases (SELF_REPO) for a newer version.

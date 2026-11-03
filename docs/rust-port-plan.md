@@ -252,7 +252,7 @@ Conventions:
 The port is complete on this branch (2026-11-03):
 
 - **Rust:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
-  and `cargo test` are clean (99 unit tests + 3 `#[ignore]`d live-network tests).
+  and `cargo test` are clean (107 unit tests + 3 `#[ignore]`d live-network tests).
 - **Frontend:** `npm run typecheck`, `npm run lint`, `npm run build:web` clean.
 - **Production build:** `npm run build` produces a release executable
   (`src-tauri/target/release/portyoshka.exe`, ~11 MB) plus NSIS and MSI

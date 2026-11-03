@@ -1,11 +1,12 @@
 //! Port uninstall, ported from `src/main/services/uninstall.ts` on `main`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::db::now_ms;
 use crate::error::{AppError, AppResult};
 use crate::models::PortConfig;
-use crate::paths::normalize_path;
+use crate::paths;
+use crate::services::installer;
 use crate::services::user_files;
 use crate::state::AppState;
 
@@ -16,33 +17,42 @@ pub fn uninstall_port(state: &AppState, port: &PortConfig, keep_settings: bool) 
         .db
         .get_installed(&port.id)
         .ok_or_else(|| AppError::unknown(format!("{} is not installed", port.display_name)))?;
-    let install_dir = absolute_path(Path::new(&installed.install_path));
+    let install_dir = paths::absolute_path(Path::new(&installed.install_path));
 
-    let protected_dirs = [
-        absolute_path(&state.root_install_dir()),
-        absolute_path(&state.home_dir),
-        absolute_path(&state.paths.data_dir),
-    ];
-    if protected_dirs
-        .iter()
-        .any(|protected| same_path(protected, &install_dir))
-    {
-        return Err(AppError::unknown(format!(
-            "Refusing to delete {} — it is a protected directory. \
-             Reset the port’s directory override in Settings first.",
-            install_dir.display()
-        )));
-    }
+    // Refuse shared/sensitive directories (install root, home, app data or
+    // another port's install dir); deleting those would take unrelated data
+    // with it.
+    installer::ensure_install_dir_is_private(state, &port.id, &install_dir)?;
 
     if !install_dir.exists() {
-        state.db.remove_installed(&port.id);
-        state.db.unlink_port_rom(&port.id);
+        state.db.remove_installed(&port.id)?;
+        state.db.unlink_port_rom(&port.id)?;
         return Ok(());
     }
 
     let port_backups_dir = state.paths.data_dir.join("backups").join(&port.id);
     if keep_settings && !port.preserve_on_update.is_empty() {
         let backup_dir = port_backups_dir.join(format!("{}-{}", installed.version, now_ms()));
+        let executable_dir = Path::new(&installed.executable_path)
+            .parent()
+            .map(paths::absolute_path);
+        // When the port's executable lives in a versioned subfolder
+        // (`preserveOnUpdateRelativeToExecutable`), record where that folder was
+        // so a reinstall of a differently-named release can restore the files
+        // next to the new executable instead of stranding them.
+        let executable_base = executable_dir
+            .as_ref()
+            .and_then(|dir| dir.strip_prefix(&install_dir).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .map(paths::forward_slashes);
+        let relative_to_executable = port
+            .preserve_on_update_relative_to_executable
+            .unwrap_or(false);
+        let metadata = serde_json::json!({
+            "relativeToExecutable": relative_to_executable,
+            "exeBase": executable_base,
+        });
+        std::fs::create_dir_all(&backup_dir)?;
         for rel in user_files::collect_user_files(&install_dir, &port.preserve_on_update) {
             let source = install_dir.join(&rel);
             let target = backup_dir.join(&rel);
@@ -51,46 +61,27 @@ pub fn uninstall_port(state: &AppState, port: &PortConfig, keep_settings: bool) 
             }
             std::fs::copy(&source, &target)?;
         }
+        // Write the bookkeeping file last so a staged user file can never
+        // overwrite it.
+        std::fs::write(
+            backup_dir.join("backup.json"),
+            serde_json::to_vec_pretty(&metadata).unwrap_or_default(),
+        )?;
     } else {
         let _ = std::fs::remove_dir_all(&port_backups_dir);
     }
 
     std::fs::remove_dir_all(&install_dir)?;
-    state.db.remove_installed(&port.id);
-    state.db.unlink_port_rom(&port.id);
+    state.db.remove_installed(&port.id)?;
+    state.db.unlink_port_rom(&port.id)?;
     Ok(())
-}
-
-/// `path.resolve` equivalent: make the path absolute (against the process CWD)
-/// and remove `.` / `..` segments so protected-directory comparisons work.
-fn absolute_path(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
-    normalize_path(&absolute)
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        left.to_string_lossy()
-            .eq_ignore_ascii_case(&right.to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        left == right
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{absolute_path, same_path};
+    use crate::paths::{absolute_path, same_path};
 
     #[test]
     fn resolves_relative_paths_without_escaping() {

@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::models::{InstalledPort, RomRecord};
 
 pub const MIGRATIONS: &[&str] = &[
@@ -134,9 +134,9 @@ impl Db {
 
     // ---- installed ports ----------------------------------------------
 
-    pub fn upsert_installed(&self, port: &InstalledPort) {
+    pub fn upsert_installed(&self, port: &InstalledPort) -> AppResult<()> {
         let conn = self.lock();
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO ports (id, version, install_path, executable_path, updated_at)
              VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
@@ -151,7 +151,9 @@ impl Db {
                 port.executable_path,
                 port.updated_at
             ],
-        );
+        )
+        .map(|_| ())
+        .map_err(|err| db_write_error("install records", err))
     }
 
     pub fn get_installed(&self, id: &str) -> Option<InstalledPort> {
@@ -190,9 +192,11 @@ impl Db {
         }
     }
 
-    pub fn remove_installed(&self, id: &str) {
+    pub fn remove_installed(&self, id: &str) -> AppResult<()> {
         let conn = self.lock();
-        let _ = conn.execute("DELETE FROM ports WHERE id = ?", [id]);
+        conn.execute("DELETE FROM ports WHERE id = ?", [id])
+            .map(|_| ())
+            .map_err(|err| db_write_error("install records", err))
     }
 
     // ---- roms ----------------------------------------------------------
@@ -203,9 +207,9 @@ impl Db {
         stmt.query_row([sha1], row_from_rom).ok()
     }
 
-    pub fn insert_rom(&self, rom: &RomRecord) {
+    pub fn insert_rom(&self, rom: &RomRecord) -> AppResult<()> {
         let conn = self.lock();
-        let _ = conn.execute(
+        conn.execute(
             "INSERT OR IGNORE INTO roms (sha1, md5, source_path, cached_path, extension, size, validated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
             rusqlite::params![
@@ -217,16 +221,20 @@ impl Db {
                 rom.size as i64,
                 rom.validated_at
             ],
-        );
+        )
+        .map(|_| ())
+        .map_err(|err| db_write_error("ROM records", err))
     }
 
-    pub fn link_port_rom(&self, port_id: &str, sha1: &str) {
+    pub fn link_port_rom(&self, port_id: &str, sha1: &str) -> AppResult<()> {
         let conn = self.lock();
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO port_roms (port_id, rom_sha1) VALUES (?, ?)
              ON CONFLICT(port_id) DO UPDATE SET rom_sha1 = excluded.rom_sha1",
             rusqlite::params![port_id, sha1],
-        );
+        )
+        .map(|_| ())
+        .map_err(|err| db_write_error("ROM link", err))
     }
 
     pub fn get_linked_rom(&self, port_id: &str) -> Option<RomRecord> {
@@ -237,9 +245,11 @@ impl Db {
         stmt.query_row([port_id], row_from_rom).ok()
     }
 
-    pub fn unlink_port_rom(&self, port_id: &str) {
+    pub fn unlink_port_rom(&self, port_id: &str) -> AppResult<()> {
         let conn = self.lock();
-        let _ = conn.execute("DELETE FROM port_roms WHERE port_id = ?", [port_id]);
+        conn.execute("DELETE FROM port_roms WHERE port_id = ?", [port_id])
+            .map(|_| ())
+            .map_err(|err| db_write_error("ROM link", err))
     }
 
     // ---- playtime ------------------------------------------------------
@@ -271,6 +281,11 @@ impl Db {
             rusqlite::params![port_id, ms, now],
         );
     }
+}
+
+fn db_write_error(what: &str, err: rusqlite::Error) -> AppError {
+    AppError::unknown(format!("Could not save the {what} in the database"))
+        .with_detail(err.to_string())
 }
 
 fn row_from_rom(row: &rusqlite::Row<'_>) -> rusqlite::Result<RomRecord> {

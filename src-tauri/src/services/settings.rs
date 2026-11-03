@@ -17,8 +17,11 @@ pub struct SettingsStoreData {
 
 pub fn get_settings(db: &Db, default_root: &Path) -> SettingsStoreData {
     SettingsStoreData {
+        // Ignore blank values (which an old build could persist if Settings
+        // was saved before it loaded); fall back to the default install dir.
         root_install_dir: db
             .get_setting(KEY_ROOT)
+            .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| default_root.to_string_lossy().into_owned()),
         github_token: db.get_setting(KEY_TOKEN).unwrap_or_default(),
         port_dir_overrides: list_overrides(db),
@@ -71,10 +74,14 @@ pub fn set_port_dir_override(
 }
 
 pub fn get_root_install_dir(db: &Db, default_root: &Path) -> PathBuf {
-    match db.get_setting(KEY_ROOT) {
+    let root = match db.get_setting(KEY_ROOT) {
         Some(value) if !value.trim().is_empty() => PathBuf::from(value),
         _ => default_root.to_path_buf(),
-    }
+    };
+    // Settings are free text; resolve relative paths against the working
+    // directory like Node's `path.resolve` did, so the DB never stores a
+    // CWD-dependent install path.
+    crate::paths::absolute_path(&root)
 }
 
 pub fn get_github_token(db: &Db) -> Option<String> {

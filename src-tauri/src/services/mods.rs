@@ -123,6 +123,17 @@ fn download_error() -> AppError {
     )
 }
 
+/// Maps only transport-level download failures to the mod-specific "no
+/// network" message. HTTP failures keep `DOWNLOAD_FAILED` (with the status in
+/// the detail), matching the Electron build.
+fn map_mod_download_error(error: AppError) -> AppError {
+    if error.code() == ErrorCode::NetworkOffline {
+        download_error()
+    } else {
+        error
+    }
+}
+
 async fn fetch_text(state: &AppState, url: &str) -> AppResult<String> {
     let response = state
         .http
@@ -447,13 +458,16 @@ pub fn resolve_mods_dir(
     }
 
     if platform == Platform::Windows {
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            if !appdata.is_empty() {
-                if let Some(folder) = config.app_data_folder.as_deref() {
-                    if !folder.is_empty() {
-                        return PathBuf::from(appdata).join(folder).join("mods");
-                    }
-                }
+        // `%APPDATA%/<appDataFolder>/mods`; without an appDataFolder the
+        // Electron build fell through to the XDG layout, so keep that fallback
+        // for migration compatibility.
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            if let Some(folder) = config
+                .app_data_folder
+                .as_deref()
+                .filter(|value| !value.is_empty())
+            {
+                return PathBuf::from(appdata).join(folder).join("mods");
             }
         }
     }
@@ -545,7 +559,10 @@ fn record_installed_flat_mod(
 }
 
 fn read_manifest_version(mods_dir: &Path, mod_id: &str) -> Option<String> {
-    let manifest_path = mods_dir.join(mod_id).join("manifest.json");
+    // Go through the same traversal guard as install/uninstall: catalog ids are
+    // remote data and must not be able to point the manifest read outside the
+    // mods directory.
+    let manifest_path = mod_folder(mods_dir, mod_id).ok()?.join("manifest.json");
     let text = std::fs::read_to_string(manifest_path).ok()?;
     let manifest: Json = serde_json::from_str(&text).ok()?;
     manifest
@@ -779,10 +796,7 @@ async fn install_from_index(
     let result: AppResult<()> = async {
         download_mod_archive(state, &url, &archive_path)
             .await
-            .map_err(|err| match err.code() {
-                ErrorCode::DownloadFailed | ErrorCode::NetworkOffline => download_error(),
-                _ => err,
-            })?;
+            .map_err(map_mod_download_error)?;
         let entries = read_zip_entries(&archive_path).await?;
         reject_baseroms(&entries)?;
         let prefix = common_prefix(&entries);
@@ -1060,7 +1074,10 @@ async fn install_flat_tar(
 ) -> AppResult<()> {
     let staging = temp_archive_path(state, &port.id, &entry.id, "-staging");
     remove_dir_quietly(&staging);
-    if let Err(error) = extractor::extract_archive(archive_path, &staging, None).await {
+    // Use the tar extractor directly: the temp archive keeps the *downloaded
+    // file name's* suffix, which may not be `.tar.gz` even though the content
+    // sniffing above detected a gzip tarball.
+    if let Err(error) = extractor::extract_tar_gz(archive_path, &staging, None).await {
         remove_dir_quietly(&staging);
         return Err(error);
     }
@@ -1108,10 +1125,7 @@ async fn install_from_gamebanana(
     let result: AppResult<()> = async {
         download_mod_archive(state, &file.url, &archive_path)
             .await
-            .map_err(|err| match err.code() {
-                ErrorCode::DownloadFailed | ErrorCode::NetworkOffline => download_error(),
-                _ => err,
-            })?;
+            .map_err(map_mod_download_error)?;
         match detect_mod_archive_kind(&archive_path, &file.name) {
             ArchiveKind::Zip => {
                 install_flat_zip(

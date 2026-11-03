@@ -214,8 +214,19 @@ fn read_shortcuts(file_path: &Path) -> AppResult<Value> {
 
 fn write_shortcuts(file_path: &Path, data: &Value) -> AppResult<()> {
     let bytes = binvdf::write(data)?;
-    std::fs::write(file_path, bytes)
-        .map_err(|err| AppError::io("Could not save Steam's shortcuts file", err))
+    // Write next to the target and rename over it: a crash or a full disk in
+    // the middle of the write must not leave Steam with a truncated
+    // shortcuts.vdf (`std::fs::rename` replaces the existing file on Windows
+    // and Unix).
+    let mut temp_name = file_path.as_os_str().to_owned();
+    temp_name.push(".tmp");
+    let temp_path = PathBuf::from(temp_name);
+    std::fs::write(&temp_path, bytes)
+        .map_err(|err| AppError::io("Could not save Steam's shortcuts file", err))?;
+    std::fs::rename(&temp_path, file_path).map_err(|err| {
+        let _ = std::fs::remove_file(&temp_path);
+        AppError::io("Could not save Steam's shortcuts file", err)
+    })
 }
 
 fn backup_path(file_path: &Path) -> PathBuf {

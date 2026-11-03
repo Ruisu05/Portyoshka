@@ -38,6 +38,10 @@ impl AppState {
         let http = reqwest::Client::builder()
             .user_agent("portyoshka")
             .timeout(Duration::from_secs(120))
+            // A stalled connection must not leave downloads/API calls waiting
+            // for the whole request timeout (mod downloads, for example, have
+            // no user-visible cancel path).
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|err| {
                 AppError::unknown("Could not create the HTTP client").with_detail(err.to_string())
@@ -80,10 +84,11 @@ impl AppState {
     }
 
     /// Resolves where a port installs: the per-port override if set, otherwise
-    /// `<rootInstallDir>/<portId>`.
+    /// `<rootInstallDir>/<portId>`. Relative overrides are resolved against the
+    /// working directory (like the Electron build's `path.resolve`).
     pub fn install_dir_for(&self, port_id: &str) -> PathBuf {
         match self.port_dir_override(port_id) {
-            Some(override_dir) => paths::normalize_path(&PathBuf::from(override_dir)),
+            Some(override_dir) => paths::absolute_path(&PathBuf::from(override_dir)),
             None => self.root_install_dir().join(port_id),
         }
     }
