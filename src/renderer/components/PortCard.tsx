@@ -262,13 +262,13 @@ function PortArt({ entry, small, overlay }: { entry: LibraryEntry; small?: boole
   if (small) {
     return (
       <div className="row-art">
-        {icon ? <img className="row-img" src={icon} alt="" /> : <span className="row-initials">{initials(entry.port.displayName)}</span>}
+        {icon ? <img className="row-img" src={icon} alt="" loading="lazy" decoding="async" /> : <span className="row-initials">{initials(entry.port.displayName)}</span>}
       </div>
     );
   }
   return (
     <div className="plate-art">
-      {icon ? <img className="plate-img" src={icon} alt="" /> : <span className="plate-initials">{initials(entry.port.displayName)}</span>}
+      {icon ? <img className="plate-img" src={icon} alt="" decoding="async" /> : <span className="plate-initials">{initials(entry.port.displayName)}</span>}
       {overlay && <div className="drop-hint">Drop to attach ROM</div>}
     </div>
   );

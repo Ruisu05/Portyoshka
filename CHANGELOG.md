@@ -18,6 +18,7 @@
 - Launcher: Unix "Stop" now signals descendant processes collected from `/proc` before the wrapper exits (AppImage runtimes can move the game into another session), and spawn failures are returned as errors instead of racing with the renderer's log reset
 - Mod installs keep `DOWNLOAD_FAILED` (with the HTTP status) instead of reporting network problems, use content-detected tar extraction, guard manifest reads against catalog-supplied ids, and downloads now fail after 60s of a stalled connection instead of hanging
 - First launch renders the library immediately instead of waiting for the 28-port update sweep, which now checks repositories with bounded concurrency
+- Faster startup: the window shows a static branded splash before the webview bundle loads, the last library/settings/update state is cached and painted on the next launch, and only below-the-fold cover art is lazily decoded
 - Settings no longer save a blank install directory or erase the GitHub token when opened before settings loaded; relative install paths are resolved like the Electron build's `path.resolve`
 - Linux/macOS: the frameless window can now be dragged (Tauri drag region) and resized (edge/corner grips) — the Electron-only `-webkit-app-region` CSS does nothing outside WebView2
 - Added IPC contract tests covering the serde payloads (`MainEvent`, `LibraryEntry`, `UpdateCheckResponse`, mod catalog)

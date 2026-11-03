@@ -3,8 +3,51 @@
   <head>
     <meta charset="UTF-8" />
     <title>Portyoshka</title>
+    <style>
+      /* Painted before any JS/CSS loads so the window is never blank. */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #101114;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        color: #8f96a3;
+        font-family: 'M PLUS 1', 'Segoe UI', system-ui, sans-serif;
+        font-size: 12px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        user-select: none;
+      }
+      #boot svg {
+        width: 46px;
+        height: 46px;
+        color: #d7dbe4;
+        opacity: 0.9;
+      }
+    </style>
   </head>
   <body>
+    <div id="boot">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2.2"
+      >
+        <path d="M2 17l10 5 10-5M2 12l10 5 10-5M12 2L2 7l10 5 10-5L12 2z" />
+      </svg>
+      <span>Portyoshka</span>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/renderer/main.tsx"></script>
   </body>

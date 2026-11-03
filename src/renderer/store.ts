@@ -40,6 +40,61 @@ export interface DownloadRecord {
   ok: boolean;
 }
 
+// The last known library/settings/update state is cached so the window paints
+// its real content immediately on the next launch instead of the empty "no
+// ports" state while the IPC round-trips complete.
+const SNAPSHOT_KEY = 'portyoshka:snapshot:v1';
+const SNAPSHOT_VERSION = 1;
+
+interface Snapshot {
+  version: number;
+  library: LibraryEntry[];
+  settings: SettingsData | null;
+  updateInfo: UpdateCheckResult[];
+  selfUpdate: SelfUpdateInfo | null;
+}
+
+type SnapshotSource = Pick<AppState, 'library' | 'settings' | 'updateInfo' | 'selfUpdate'>;
+
+function readSnapshot(): Partial<SnapshotSource> {
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as Snapshot;
+    if (!parsed || parsed.version !== SNAPSHOT_VERSION || !Array.isArray(parsed.library)) {
+      return {};
+    }
+    return {
+      library: parsed.library.filter((entry) => Boolean(entry?.port?.id && entry?.port?.displayName)),
+      settings: parsed.settings ?? null,
+      updateInfo: Array.isArray(parsed.updateInfo) ? parsed.updateInfo : [],
+      selfUpdate: parsed.selfUpdate ?? null,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeSnapshot(state: SnapshotSource): void {
+  try {
+    const snapshot: Snapshot = {
+      version: SNAPSHOT_VERSION,
+      library: state.library,
+      // Never duplicate the GitHub token into localStorage.
+      settings: state.settings ? { ...state.settings, githubToken: '' } : null,
+      updateInfo: state.updateInfo,
+      selfUpdate: state.selfUpdate,
+    };
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Storage can be unavailable or full; the cache is only an optimisation.
+  }
+}
+
+const cachedSnapshot = readSnapshot();
+
 interface AppState {
   view: View;
   library: LibraryEntry[];
@@ -109,14 +164,14 @@ interface AppState {
 
 export const useStore = create<AppState>()((set, get) => ({
   view: 'library',
-  library: [],
+  library: cachedSnapshot.library ?? [],
   installs: {},
   busyInstalls: {},
-  updateInfo: [],
-  selfUpdate: null,
+  updateInfo: cachedSnapshot.updateInfo ?? [],
+  selfUpdate: cachedSnapshot.selfUpdate ?? null,
   selfUpdateProgress: null,
   checkingUpdates: false,
-  settings: null,
+  settings: cachedSnapshot.settings ?? null,
   logs: {},
   lastExit: {},
   errors: [],
@@ -206,6 +261,9 @@ export const useStore = create<AppState>()((set, get) => ({
     const [library, settings] = await Promise.all([api.getLibrary(), api.getSettings()]);
     if (library.ok) set({ library: library.data });
     if (settings.ok) set({ settings: settings.data });
+    if (library.ok || settings.ok) {
+      writeSnapshot(get());
+    }
     for (const result of [library, settings]) {
       if (!result.ok) get().pushError(result.error);
     }
@@ -213,6 +271,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const updates = await api.checkForUpdates(false);
     if (updates.ok) {
       set({ updateInfo: updates.data.ports, selfUpdate: updates.data.self });
+      writeSnapshot(get());
       const hasUpdate =
         updates.data.ports.some((u) => u.hasUpdate && !u.error) || updates.data.self.hasUpdate;
       if (hasUpdate) {
@@ -234,6 +293,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const result = await api.getLibrary();
     if (result.ok) {
       set({ library: result.data });
+      writeSnapshot(get());
     } else {
       get().pushError(result.error);
     }
@@ -265,6 +325,7 @@ export const useStore = create<AppState>()((set, get) => ({
     set({ checkingUpdates: false });
     if (result.ok) {
       set({ updateInfo: result.data.ports, selfUpdate: result.data.self });
+      writeSnapshot(get());
       const hasUpdate =
         result.data.ports.some((u) => u.hasUpdate && !u.error) || result.data.self.hasUpdate;
       if (hasUpdate && force) {
@@ -311,6 +372,7 @@ export const useStore = create<AppState>()((set, get) => ({
           : info,
       ),
     }));
+    writeSnapshot(get());
   },
 
   async cancelInstall(portId) {
@@ -447,6 +509,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const result = await api.setSettings(patch);
     if (result.ok) {
       set({ settings: result.data });
+      writeSnapshot(get());
     } else {
       get().pushError(result.error);
     }
@@ -456,6 +519,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const result = await api.setPortDirOverride(portId, dir);
     if (result.ok) {
       set({ settings: result.data });
+      writeSnapshot(get());
     } else {
       get().pushError(result.error);
     }
