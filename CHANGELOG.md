@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Windows installer: clean up leftovers from the 1.3.8 Electron/Squirrel install (stale `Update.exe`, `app-*`, `packages` and `.dead` files plus the old uninstall entry) before copying the Tauri files, so upgrading no longer mixes Squirrel debris into the per-user install folder
+- README: document the cosmetic "Unable to uninstall!" dialog shown when upgrading from the Electron build
+
 ## 1.5
 
 - Portyoshka now runs on Rust: the Electron/Node main process is replaced by a Tauri 2 shell and a Rust backend (registry, SQLite via `rusqlite`, GitHub/GitLab release client, downloader, archive extraction, installer, launcher, mods, Steam shortcuts, self-updater)

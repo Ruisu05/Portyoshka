@@ -161,7 +161,7 @@ The workflow publishes releases automatically. If you do it by hand instead:
 ### Known caveats
 
 - **Unsigned binaries**: without code signing, Windows shows a SmartScreen "unknown publisher" warning and macOS shows a "damaged/unverified" warning (users right-click → Open). This is expected for a hobby project; signing certificates can be added later.
-- **Migrating from the Electron build**: uninstall the old Electron app first, then install the Tauri build. Your library database and ROM cache in the user-data directory are reused, so installed ports keep working.
+- **Upgrading from the 1.3.8 Electron build**: install the Tauri build over it, or uninstall the old app first. Windows reuses the same per-user folder, so the 1.5+ installer also cleans up the old Squirrel files before copying its own. If the installer offers to uninstall the old version and then shows **"Unable to uninstall!"**, that dialog is cosmetic: Squirrel finished removing the app but returned a non-zero exit code. Close it, choose "Do not uninstall", and continue — the installer removes the leftovers. Your library database, installed ports and ROM cache live in the user-data directory (`%APPDATA%\Portyoshka` on Windows) and are reused, so nothing needs re-importing.
 - **Linux WebKitGTK**: Tauri uses the system webview instead of bundling Chromium, which keeps the binary small (~10 MB vs ~100 MB) but requires `libwebkit2gtk-4.1` at runtime.
 - **Test before tagging**: run `cargo fmt --check`, `cargo clippy`, `cargo test`, `npm run typecheck` and `npm run build:web` on the same machine before cutting the tag.
 
