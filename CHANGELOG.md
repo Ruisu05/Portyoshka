@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.2
 
 - Windows: background helper processes no longer flash a console window. The Steam registry lookup (run every library refresh, including the periodic refresh while a port is running) and the `tasklist`/`taskkill` helpers now start with `CREATE_NO_WINDOW`
 
