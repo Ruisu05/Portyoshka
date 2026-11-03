@@ -277,7 +277,14 @@ export const useStore = create<AppState>()((set, get) => ({
     const result = await api.installUpdate();
     if (!result.ok) {
       get().pushError(result.error);
+      return;
     }
+    // The new build has been downloaded and launched (or this app is about to
+    // exit). Drop the badge now so the header does not keep advertising an
+    // update that is already in flight.
+    set((state) => ({
+      selfUpdate: state.selfUpdate ? { ...state.selfUpdate, hasUpdate: false } : null,
+    }));
   },
 
   async install(portId) {
@@ -290,7 +297,19 @@ export const useStore = create<AppState>()((set, get) => ({
         return { busyInstalls };
       });
       get().pushError(result.error);
+      return;
     }
+    // A finished install satisfies that port's pending update. The Rust side
+    // already records this (so the next library refresh shows Play), but the
+    // header badge and the update dialog are driven by `updateInfo`, so mirror
+    // it here instead of waiting for the next update check.
+    set((state) => ({
+      updateInfo: state.updateInfo.map((info) =>
+        info.portId === portId
+          ? { ...info, installedVersion: info.latestVersion, hasUpdate: false, error: null }
+          : info,
+      ),
+    }));
   },
 
   async cancelInstall(portId) {

@@ -7,6 +7,7 @@
 - Same SQLite schema and user-data directory, so an existing Electron library is reused (uninstall the Electron build before installing the Tauri build)
 - App icon, CI and release workflows rebuilt for Tauri; release artifacts keep the `Portyoshka-<version>-<OS>[-Setup].<ext>` names the self-updater looks for
 - No Node runtime is needed by the shipped app; Linux requires WebKitGTK 4.1, Windows requires the WebView2 runtime
+- Fixed the top-bar update badge (and the update dialog) staying stale after a port or self update finished — the renderer now clears the satisfied update as soon as the install resolves, matching the card state
 
 ## 1.3.8
 - Added PaperBoat (HarbourMasters' Paper Mario port)
