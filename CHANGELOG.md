@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased — Rust/Tauri rewrite
+## 1.5
 
-- Rebuilt the app on Rust: the Electron/Node main process is replaced by a Tauri 2 shell and a Rust backend (registry, SQLite via `rusqlite`, GitHub/GitLab release client, downloader, archive extraction, installer, launcher, mods, Steam shortcuts, self-updater)
+- Portyoshka now runs on Rust: the Electron/Node main process is replaced by a Tauri 2 shell and a Rust backend (registry, SQLite via `rusqlite`, GitHub/GitLab release client, downloader, archive extraction, installer, launcher, mods, Steam shortcuts, self-updater)
 - The React renderer is unchanged visually; the preload bridge is replaced by `src/renderer/portyoshka.ts` on top of Tauri `invoke`/`listen`, including native file-drop ROM attachment for the Tauri webview
 - Same SQLite schema and user-data directory, so an existing Electron library is reused (uninstall the Electron build before installing the Tauri build)
 - App icon, CI and release workflows rebuilt for Tauri; release artifacts keep the `Portyoshka-<version>-<OS>[-Setup].<ext>` names the self-updater looks for

@@ -41,10 +41,13 @@ jobs:
       - name: Set version from tag
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          node - "$VERSION" <<'NODE'
+          RAW_VERSION="${GITHUB_REF_NAME#v}"
+          node - "$RAW_VERSION" <<'NODE'
           const fs = require('fs');
-          const version = process.argv[2];
+          const raw = process.argv[2];
+          // Cargo/tauri require a full semver version; tags like `v1.5` are
+          // allowed and normalized to `1.5.0` here.
+          const version = /^\d+\.\d+$/.test(raw) ? `${raw}.0` : raw;
           for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
             const json = JSON.parse(fs.readFileSync(file, 'utf8'));
             json.version = version;

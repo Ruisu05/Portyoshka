@@ -1,8 +1,9 @@
 # Portyoshka → Rust/Tauri port plan
 
-Branch `rust-rebuild`, worktree `.agents/worktrees/rust-rebuild`.
-`main` branch is untouched; it still holds the Electron/TypeScript implementation
-and is the reference for every behaviour described here.
+The Rust/Tauri port is complete and merged into `main` (2026-11-03, release 1.5).
+The Electron/TypeScript implementation it replaced remains in git history up to
+commit `ac0b4d2` (release 1.3.8), which is the reference for every behaviour
+described here.
 
 ## Architecture decision
 
@@ -249,7 +250,7 @@ Conventions:
 
 ## Status
 
-The port is complete on this branch (2026-11-03):
+The port is complete on `main` (2026-11-03):
 
 - **Rust:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
   and `cargo test` are clean (107 unit tests + 3 `#[ignore]`d live-network tests).
