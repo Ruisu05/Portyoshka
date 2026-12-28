@@ -48,25 +48,27 @@ async fn github_latest_release_parses_and_matches_registry_assets() {
     assert!(!release.assets.is_empty(), "assets should not be empty");
 
     let port = registry::get_port("shipwright").expect("shipwright in registry");
-    let pattern = port
-        .asset_pattern
-        .windows
-        .as_deref()
-        .expect("windows asset pattern");
-    let matches = release
-        .assets
-        .iter()
-        .filter(|asset| {
-            globset::Glob::new(&pattern.to_lowercase())
-                .map(|glob| glob.compile_matcher().is_match(asset.name.to_lowercase()))
-                .unwrap_or(false)
-        })
-        .count();
-    assert!(
-        matches >= 1,
-        "no asset matched {pattern}: {:?}",
-        release.assets.iter().map(|a| &a.name).collect::<Vec<_>>()
-    );
+    for pattern in [
+        port.asset_pattern.windows.as_deref(),
+        port.asset_pattern.linux.as_deref(),
+    ] {
+        let pattern = pattern.expect("configured asset pattern");
+        let matcher = globset::GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .case_insensitive(true)
+            .backslash_escape(true)
+            .build()
+            .expect("valid asset pattern")
+            .compile_matcher();
+        assert!(
+            release
+                .assets
+                .iter()
+                .any(|asset| matcher.is_match(&asset.name)),
+            "no asset matched {pattern}: {:?}",
+            release.assets.iter().map(|a| &a.name).collect::<Vec<_>>()
+        );
+    }
 }
 
 #[tokio::test]

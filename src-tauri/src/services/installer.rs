@@ -392,7 +392,7 @@ async fn stage_and_swap(
     // Electron build discovered a missing executable only after the old
     // directory had been swapped out and deleted, which lost the user's
     // previous (working) install when an asset was mis-packaged.
-    resolve_executable(state, staging_dir, executable_spec)?;
+    resolve_executable(state.platform, staging_dir, executable_spec)?;
 
     if install_dir.exists() {
         remove_dir_all_quiet(backup_dir);
@@ -409,7 +409,7 @@ async fn stage_and_swap(
     // persisted; a failure here rolls back to the previous version instead of
     // leaving a half-installed tree.
     let finalize = (|| -> AppResult<InstalledPort> {
-        let executable_path = resolve_executable(state, install_dir, executable_spec)?;
+        let executable_path = resolve_executable(state.platform, install_dir, executable_spec)?;
         set_executable_permissions(state.platform, &executable_path)?;
         let installed = InstalledPort {
             id: port.id.clone(),
@@ -536,12 +536,12 @@ fn has_glob_chars(value: &str) -> bool {
 /// Resolves the port executable inside `install_dir`. The spec may be a plain
 /// relative path or a glob matched case-insensitively on Windows.
 fn resolve_executable(
-    state: &AppState,
+    platform: Platform,
     install_dir: &Path,
     executable_spec: &str,
 ) -> AppResult<PathBuf> {
     if has_glob_chars(executable_spec) {
-        let case_insensitive = state.platform == Platform::Windows;
+        let case_insensitive = platform == Platform::Windows;
         let mut matches: Vec<PathBuf> = Vec::new();
         if let Some(matcher) = glob_matcher(executable_spec, case_insensitive) {
             for entry in WalkDir::new(install_dir)
@@ -590,7 +590,7 @@ fn executable_base_dir(
     install_dir: &Path,
     executable_spec: &str,
 ) -> AppResult<PathBuf> {
-    let executable = resolve_executable(state, install_dir, executable_spec)?;
+    let executable = resolve_executable(state.platform, install_dir, executable_spec)?;
     Ok(executable
         .parent()
         .map(Path::to_path_buf)
@@ -769,10 +769,11 @@ mod tests {
 
     use super::{
         glob_matcher, has_glob_chars, is_path_inside, latest_backup_dir, pick_asset,
-        remap_restore_target, safe_file_name,
+        preserve_user_files, remap_restore_target, resolve_executable, safe_file_name,
     };
     use crate::error::ErrorCode;
-    use crate::models::ReleaseAsset;
+    use crate::models::{Platform, ReleaseAsset};
+    use crate::registry;
 
     fn asset(name: &str) -> ReleaseAsset {
         ReleaseAsset {
@@ -822,6 +823,114 @@ mod tests {
 
         let unconfigured = pick_asset(&assets, None).expect_err("no pattern");
         assert_eq!(unconfigured.code(), ErrorCode::NoAsset);
+    }
+
+    #[test]
+    fn shipwright_linux_selects_legacy_zip_and_standalone_appimage() {
+        let port = registry::get_port("shipwright").expect("shipwright");
+        let legacy = [
+            asset("SoH-Ackbar-Delta-Mac.zip"),
+            asset("SoH-Ackbar-Delta-Win64.zip"),
+            asset("SoH-Ackbar-Delta-Linux.zip"),
+        ];
+        let current = [
+            asset("SoH-Dewey-Delta-Mac.zip"),
+            asset("SoH-Dewey-Delta-Win64.zip"),
+            asset("SoH-Dewey-Delta.appimage"),
+        ];
+        let linux = port.asset_pattern.linux.as_deref();
+        assert_eq!(
+            pick_asset(&legacy, linux).expect("legacy ZIP").name,
+            "SoH-Ackbar-Delta-Linux.zip"
+        );
+        assert_eq!(
+            pick_asset(&current, linux)
+                .expect("standalone AppImage")
+                .name,
+            "SoH-Dewey-Delta.appimage"
+        );
+        assert_eq!(
+            pick_asset(&current, port.asset_pattern.windows.as_deref())
+                .expect("Windows ZIP")
+                .name,
+            "SoH-Dewey-Delta-Win64.zip"
+        );
+        assert_eq!(
+            pick_asset(&current, port.asset_pattern.macos.as_deref())
+                .expect("macOS ZIP")
+                .name,
+            "SoH-Dewey-Delta-Mac.zip"
+        );
+        let unrelated = [
+            asset("Other.appimage"),
+            asset("SoH-Dewey-Delta.appimage.sha256"),
+            asset("SoH-Dewey-Delta-Win64.zip"),
+        ];
+        assert_eq!(
+            pick_asset(&unrelated, linux)
+                .expect_err("no Linux asset")
+                .code(),
+            ErrorCode::NoAsset
+        );
+    }
+
+    #[test]
+    fn shipwright_linux_resolves_both_layouts_and_preserves_user_files_on_update() {
+        let port = registry::get_port("shipwright").expect("shipwright");
+        let spec = port.executable.linux.as_deref().expect("Linux executable");
+        let root = temp_dir("shipwright-linux-layouts");
+        let old = root.join("old");
+        let staging = root.join("staging");
+        fs::create_dir_all(&old).expect("old install");
+        fs::create_dir_all(&staging).expect("staged install");
+
+        fs::write(old.join("soh.appimage"), b"old executable").expect("legacy executable");
+        fs::write(staging.join("Other.appimage"), b"unrelated").expect("unrelated appimage");
+        fs::write(staging.join("SoH-Dewey-Delta.appimage.sha256"), b"checksum").expect("checksum");
+        assert_eq!(
+            resolve_executable(Platform::Linux, &old, spec).expect("legacy executable"),
+            old.join("soh.appimage")
+        );
+        assert_eq!(
+            resolve_executable(Platform::Linux, &staging, spec)
+                .expect_err("no staged executable")
+                .code(),
+            ErrorCode::ExecutableMissing
+        );
+
+        fs::write(staging.join("SoH-Dewey-Delta.appimage"), b"new executable")
+            .expect("standalone executable");
+        let user_files = [
+            "shipofharkinian.json",
+            "shipofharkinian.ini",
+            "oot.otr",
+            "save.o2r",
+            "mods/nested/mod.otr",
+            "Randomizer/seed.json",
+        ];
+        for file in user_files {
+            let path = old.join(file);
+            fs::create_dir_all(path.parent().expect("file parent")).expect("user directory");
+            fs::write(path, file.as_bytes()).expect("user file");
+        }
+        preserve_user_files(&old, &staging, &port.preserve_on_update, None, None)
+            .expect("preserve user files");
+        let executable =
+            resolve_executable(Platform::Linux, &staging, spec).expect("staged AppImage");
+        assert_eq!(executable, staging.join("SoH-Dewey-Delta.appimage"));
+        assert_eq!(fs::read(executable).expect("new binary"), b"new executable");
+        assert!(!staging.join("soh.appimage").exists());
+        for file in user_files {
+            assert_eq!(
+                fs::read(staging.join(file)).expect("preserved file"),
+                file.as_bytes()
+            );
+        }
+        assert_eq!(
+            fs::read(old.join("soh.appimage")).expect("old binary"),
+            b"old executable"
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

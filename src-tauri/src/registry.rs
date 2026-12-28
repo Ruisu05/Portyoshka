@@ -21,9 +21,13 @@ pub fn ports() -> &'static [PortConfig] {
                 .assets(
                     Some("*Win64*.zip"),
                     Some("*Mac*.zip"),
-                    Some("*Linux*.zip"),
+                    Some("{SoH-*.appimage,*Linux*.zip}"),
                 )
-                .executable(Some("soh.exe"), Some("soh.app"), Some("soh.appimage"))
+                .executable(
+                    Some("soh.exe"),
+                    Some("soh.app"),
+                    Some("{SoH-*.appimage,soh.appimage}"),
+                )
                 .rom(rom_sha1(
                     true,
                     &[".z64", ".n64", ".v64"],
@@ -59,8 +63,9 @@ pub fn ports() -> &'static [PortConfig] {
                 ])
                 .mods(gamebanana_mods(16121))
                 .notes(
-                    "Verified against 9.2.3: Linux zip contains soh.appimage. ROM is placed \
-                     next to the appimage; the game runs its own asset extraction on first launch.",
+                    "Verified against 9.2.3 and 9.3.3: legacy Linux ZIP contains soh.appimage; \
+                     newer releases ship a standalone SoH-*.appimage. ROM is placed next to the \
+                     appimage; the game runs its own asset extraction on first launch.",
                 )
                 .build(),
             // 2. src/main/registry/ports/2ship2harkinian.ts
@@ -1143,10 +1148,16 @@ mod tests {
 
         assert_eq!(port.asset_pattern.windows.as_deref(), Some("*Win64*.zip"));
         assert_eq!(port.asset_pattern.macos.as_deref(), Some("*Mac*.zip"));
-        assert_eq!(port.asset_pattern.linux.as_deref(), Some("*Linux*.zip"));
+        assert_eq!(
+            port.asset_pattern.linux.as_deref(),
+            Some("{SoH-*.appimage,*Linux*.zip}")
+        );
         assert_eq!(port.executable.windows.as_deref(), Some("soh.exe"));
         assert_eq!(port.executable.macos.as_deref(), Some("soh.app"));
-        assert_eq!(port.executable.linux.as_deref(), Some("soh.appimage"));
+        assert_eq!(
+            port.executable.linux.as_deref(),
+            Some("{SoH-*.appimage,soh.appimage}")
+        );
 
         assert!(port.rom.required);
         assert_eq!(port.rom.accepted_extensions, [".z64", ".n64", ".v64"]);
