@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3
+
+- Linux: Ship of Harkinian now installs and updates from standalone AppImage releases (9.3.3 and newer packaging), while retaining legacy ZIP support and existing user-file preservation.
+
 ## 1.5.2
 
 - Windows: background helper processes no longer flash a console window. The Steam registry lookup (run every library refresh, including the periodic refresh while a port is running) and the `tasklist`/`taskkill` helpers now start with `CREATE_NO_WINDOW`
